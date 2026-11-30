@@ -18,19 +18,32 @@ var ProgressTracker = DefaultProgressTracker()
 // DefaultProgressTracker returns the default ProgressTracker that prints download progress to stdout.
 func DefaultProgressTracker() getter.ProgressTracker {
 	progFunc := func(src string, currentSize int64, totalSize int64, mibPerSec float64, complete bool) {
+		if totalSize <= 0 {
+			fmt.Printf("\r%d MiB (%.2f MiB/s)\033[K", currentSize/mib, mibPerSec)
+			if complete {
+				fmt.Println()
+			}
+			return
+		}
 		pct := float64(currentSize) / float64(totalSize) * 100
+		if pct < 0 {
+			pct = 0
+		} else if pct > 100 {
+			pct = 100
+		}
 		bar := int(pct / 2)
-		fmt.Printf("\r[%-50s] %6.1f%% - %d/%d MiB (%.2f MiB/s)\033[K", strings.Repeat("#", bar)+strings.Repeat(".", 50-bar), pct, currentSize/(1024*1024), totalSize/(1024*1024), mibPerSec)
+		if bar < 0 {
+			bar = 0
+		} else if bar > 50 {
+			bar = 50
+		}
+		fmt.Printf("\r[%-50s] %6.1f%% - %d/%d MiB (%.2f MiB/s)\033[K", strings.Repeat("#", bar)+strings.Repeat(".", 50-bar), pct, currentSize/mib, totalSize/mib, mibPerSec)
 		if complete {
 			fmt.Println()
 		}
 	}
 
-	pr := progressReader{
-		progress: progFunc,
-	}
-
-	return getter.ProgressTracker(&pr)
+	return &progressReader{progress: progFunc}
 }
 
 type progressFunc func(src string, currentSize int64, totalSize int64, mibPerSec float64, complete bool)
@@ -46,17 +59,19 @@ type progressReader struct {
 }
 
 func (pr *progressReader) TrackProgress(src string, currentSize, totalSize int64, stream io.ReadCloser) io.ReadCloser {
-	if currentSize == totalSize {
+	if totalSize > 0 && currentSize == totalSize {
 		return nil
 	}
 
-	pr.src = src
-	pr.currentSize = currentSize
-	pr.totalSize = totalSize
-	pr.startTime = time.Now()
-	pr.reader = stream
-
-	return pr
+	return &progressReader{
+		src:          src,
+		currentSize:  currentSize,
+		totalSize:    totalSize,
+		lastReported: currentSize,
+		startTime:    time.Now(),
+		reader:       stream,
+		progress:     pr.progress,
+	}
 }
 
 const (
