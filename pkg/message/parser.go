@@ -83,12 +83,10 @@ func parseToolCalls(content string) []ToolCall {
 	}
 }
 
-// repairJSON attempts to fix truncated JSON by appending missing closing braces
-// and brackets. It counts unmatched openers, skipping string contents, and
-// appends the corresponding closers. Returns the repaired string; if the input
-// is already valid JSON the original is returned unchanged.
+// repairJSON appends missing closing braces and brackets to truncated JSON in
+// reverse nesting order, skipping string contents.
 func repairJSON(s string) string {
-	var braces, brackets int
+	var closers []byte
 	inStr := false
 	for i := 0; i < len(s); i++ {
 		c := s[i]
@@ -104,29 +102,23 @@ func repairJSON(s string) string {
 		case '"':
 			inStr = true
 		case '{':
-			braces++
-		case '}':
-			if braces > 0 {
-				braces--
-			}
+			closers = append(closers, '}')
 		case '[':
-			brackets++
-		case ']':
-			if brackets > 0 {
-				brackets--
+			closers = append(closers, ']')
+		case '}', ']':
+			if n := len(closers); n > 0 && closers[n-1] == c {
+				closers = closers[:n-1]
 			}
 		}
 	}
-	if braces == 0 && brackets == 0 {
+	if len(closers) == 0 {
 		return s
 	}
 	var b strings.Builder
+	b.Grow(len(s) + len(closers))
 	b.WriteString(s)
-	for i := 0; i < brackets; i++ {
-		b.WriteByte(']')
-	}
-	for i := 0; i < braces; i++ {
-		b.WriteByte('}')
+	for i := len(closers) - 1; i >= 0; i-- {
+		b.WriteByte(closers[i])
 	}
 	return b.String()
 }
@@ -171,36 +163,33 @@ func flattenNestedArguments(argsMap map[string]interface{}) map[string]interface
 func parseStandardToolCalls(response string) []ToolCall {
 	var calls []ToolCall
 
-	start := strings.Index(response, "<tool_call>")
-	end := strings.Index(response, "</tool_call>")
-
-	for start != -1 && end != -1 && start < end {
-		content := strings.TrimSpace(response[start+len("<tool_call>") : end])
-
-		if c := parseOneStandardToolCall(content); c != nil {
-			calls = append(calls, *c)
+	for {
+		start := strings.Index(response, "<tool_call>")
+		if start == -1 {
+			break
+		}
+		after := response[start+len("<tool_call>"):]
+		end := strings.Index(after, "</tool_call>")
+		if end == -1 {
+			// Handle an unclosed <tool_call> block — no </tool_call> found.
+			// Treat everything after the opening tag as the block content.
+			content := strings.TrimSpace(after)
+			calls = append(calls, parseStandardToolCallBlock(content)...)
+			break
 		}
 
-		response = response[end+len("</tool_call>"):]
-		start = strings.Index(response, "<tool_call>")
-		end = strings.Index(response, "</tool_call>")
-	}
+		content := strings.TrimSpace(after[:end])
+		calls = append(calls, parseStandardToolCallBlock(content)...)
 
-	// Handle an unclosed <tool_call> block — no </tool_call> found.
-	// Treat everything after the opening tag as the JSON content.
-	if start != -1 && end == -1 {
-		content := strings.TrimSpace(response[start+len("<tool_call>"):])
-		if c := parseOneStandardToolCall(content); c != nil {
-			calls = append(calls, *c)
-		}
+		response = after[end+len("</tool_call>"):]
 	}
 
 	return calls
 }
 
-// parseOneStandardToolCall parses a single JSON tool call object from content
-// (the text between <tool_call> tags). Returns nil if parsing fails.
-func parseOneStandardToolCall(content string) *ToolCall {
+// parseStandardToolCallBlock parses one JSON tool call object or one or more
+// Qwen <function=…> calls from the content inside a <tool_call> block.
+func parseStandardToolCallBlock(content string) []ToolCall {
 	var parsed struct {
 		Name      string                 `json:"name"`
 		Arguments map[string]interface{} `json:"arguments"`
@@ -238,13 +227,13 @@ func parseOneStandardToolCall(content string) *ToolCall {
 				}
 			}
 		}
-		return &ToolCall{
+		return []ToolCall{{
 			Type: "function",
 			Function: ToolFunction{
 				Name:      parsed.Name,
 				Arguments: args,
 			},
-		}
+		}}
 	}
 	// JSON parse failed — some models (e.g. Qwen fine-tunes) emit
 	// <function=name>…</function> format wrapped inside <tool_call> tags,
@@ -254,8 +243,17 @@ func parseOneStandardToolCall(content string) *ToolCall {
 	normalized := strings.ReplaceAll(content, `"function=`, "<function=")
 	if idx := strings.Index(normalized, "<function="); idx >= 0 {
 		if qwenCalls := parseQwenToolCalls(normalized[idx:]); len(qwenCalls) > 0 {
-			return &qwenCalls[0]
+			return qwenCalls
 		}
+	}
+	return nil
+}
+
+// parseOneStandardToolCall parses a single JSON tool call object from content
+// (the text between <tool_call> tags). Returns nil if parsing fails.
+func parseOneStandardToolCall(content string) *ToolCall {
+	if calls := parseStandardToolCallBlock(content); len(calls) > 0 {
+		return &calls[0]
 	}
 	return nil
 }
