@@ -60,6 +60,14 @@ func TestAudioStreamZeroHandles(t *testing.T) {
 	if AudioStreamGetNRows(0) != 0 || AudioStreamGetNRowsFlushed(0) != 0 {
 		t.Fatal("row counters with zero stream are not 0")
 	}
+	if AudioStreamIsSeqStart(0) {
+		t.Fatal("AudioStreamIsSeqStart with zero stream returned true")
+	}
+	if hasAudioStreamSeq {
+		if _, err := HelperAudioStreamGetLogitBias(0, 0); err == nil {
+			t.Fatal("HelperAudioStreamGetLogitBias with zero handles did not fail")
+		}
+	}
 }
 
 func TestAudioStreamUnsupportedModel(t *testing.T) {
@@ -84,6 +92,12 @@ func TestAudioStreamUnsupportedModel(t *testing.T) {
 		t.Fatalf("InitFromFile failed: %v", err)
 	}
 	defer Free(ctx)
+
+	if hasAudioStreamSeq {
+		if _, err := HelperAudioStreamGetLogitBias(ctx, model); err != nil {
+			t.Fatalf("HelperAudioStreamGetLogitBias failed: %v", err)
+		}
+	}
 
 	if SupportAudioStream(ctx) {
 		t.Skip("test model supports the audio stream")
@@ -133,6 +147,14 @@ func TestAudioStream(t *testing.T) {
 		t.Fatalf("AudioStreamInit failed: %v", err)
 	}
 	defer AudioStreamFree(stream)
+
+	if hasAudioStreamSeq {
+		bias, err := HelperAudioStreamGetLogitBias(ctx, model)
+		if err != nil {
+			t.Fatalf("HelperAudioStreamGetLogitBias failed: %v", err)
+		}
+		t.Logf("HelperAudioStreamGetLogitBias returned %d entries", len(bias))
+	}
 
 	nEmbd := llama.ModelNEmbdInp(model)
 	sampleRate := GetAudioSampleRate(ctx)

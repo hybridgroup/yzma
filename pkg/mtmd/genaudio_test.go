@@ -121,6 +121,17 @@ func TestHelperGenAudioZeroHandles(t *testing.T) {
 	if err := HelperGenAudioFlush(0); err == nil {
 		t.Fatal("HelperGenAudioFlush with zero helper did not fail")
 	}
+	if hasHelperGenAudioMixed {
+		if _, err := HelperGenAudioMaxFrames(0); err == nil {
+			t.Fatal("HelperGenAudioMaxFrames with zero helper did not fail")
+		}
+		if _, err := HelperGenAudioNextIsText(0); err == nil {
+			t.Fatal("HelperGenAudioNextIsText with zero helper did not fail")
+		}
+		if _, err := HelperGenAudioGetLogitBias(0); err == nil {
+			t.Fatal("HelperGenAudioGetLogitBias with zero helper did not fail")
+		}
+	}
 	if hasGenAudioVoice {
 		if _, err := GenAudioVoiceName(0, 0); err == nil {
 			t.Fatal("GenAudioVoiceName with zero context did not fail")
@@ -275,6 +286,18 @@ func TestHelperGenAudio(t *testing.T) {
 		t.Fatalf("HelperGenAudioInit failed: %v", err)
 	}
 	defer HelperGenAudioFree(gen)
+
+	if hasHelperGenAudioMixed {
+		if n, err := HelperGenAudioMaxFrames(gen); err != nil || n < 0 {
+			t.Fatalf("HelperGenAudioMaxFrames returned %d, %v", n, err)
+		}
+		if _, err := HelperGenAudioNextIsText(gen); err != nil {
+			t.Fatalf("HelperGenAudioNextIsText failed: %v", err)
+		}
+		if _, err := HelperGenAudioGetLogitBias(gen); err != nil {
+			t.Fatalf("HelperGenAudioGetLogitBias failed: %v", err)
+		}
+	}
 
 	vocab := llama.ModelGetVocab(model)
 	var bias []llama.LogitBias

@@ -28,7 +28,15 @@ func Load(path string) error {
 		return err
 	}
 
+	if err := loadChunkHelperFuncs(lib); err != nil {
+		return err
+	}
+
 	if err := loadVideoFuncs(lib); err != nil {
+		return err
+	}
+
+	if err := loadMediaFuncs(lib); err != nil {
 		return err
 	}
 
