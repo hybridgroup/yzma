@@ -41,6 +41,8 @@ section at the end.
 | `llama_model_decoder_start_token` | yes | yes |
 | `llama_model_default_params` | yes | partial |
 | `llama_model_desc` | yes | yes |
+| `llama_model_dflash_selector_top_k` | yes | no |
+| `llama_model_dflash_variant` | yes | no |
 | `llama_model_free` | yes | yes |
 | `llama_model_ftype` | yes | yes |
 | `llama_model_has_decoder` | yes | yes |
@@ -123,6 +125,7 @@ section at the end.
 | `llama_encode` | yes | yes |
 | `llama_free` | yes | yes |
 | `llama_get_causal_attn` | yes | yes |
+| `llama_get_ctx_other` | yes | no |
 | `llama_get_embeddings_ith` | yes | yes |
 | `llama_get_embeddings_layer_inp` | yes | no |
 | `llama_get_embeddings_seq` | yes | yes |
@@ -333,7 +336,11 @@ Note that these functions are considered by `llama.cpp` to be experimental, and 
 | `mtmd_bitmap_init_from_audio` | yes | yes |
 | `mtmd_bitmap_init` | yes | yes |
 | `mtmd_bitmap_is_audio` | yes | yes |
+| `mtmd_bitmap_is_voice` | yes | no |
 | `mtmd_bitmap_set_id` | yes | yes |
+| `mtmd_bitmap_set_is_video` | yes | no |
+| `mtmd_bitmap_set_mergeable` | yes | no |
+| `mtmd_bitmap_set_transcript` | yes | no |
 | `mtmd_context_params_default` | yes | yes |
 | `mtmd_decode_use_mrope` | yes | yes |
 | `mtmd_decode_use_non_causal` | yes | yes |
@@ -344,6 +351,12 @@ Note that these functions are considered by `llama.cpp` to be experimental, and 
 | `mtmd_gen_audio_g2p` | yes | no |
 | `mtmd_gen_audio_get_voice` | yes | no |
 | `mtmd_gen_audio_voice_name` | yes | no |
+| `mtmd_gen_state_free` | yes | no |
+| `mtmd_gen_state_get_ref_codes` | yes | no |
+| `mtmd_gen_state_init` | yes | no |
+| `mtmd_gen_state_params_default` | yes | no |
+| `mtmd_gen_state_reset` | yes | no |
+| `mtmd_gen_state_set_ref` | yes | no |
 | `mtmd_get_audio_sample_rate` | yes | yes |
 | `mtmd_get_marker` | yes | yes |
 | `mtmd_get_output_embd` | yes | yes |

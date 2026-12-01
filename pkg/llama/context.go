@@ -119,6 +119,9 @@ var (
 	// LLAMA_API const struct llama_model * llama_get_model(const struct llama_context * ctx);
 	getModelFunc ffi.Fun
 
+	// LLAMA_API struct llama_context * llama_get_ctx_other(struct llama_context * ctx);
+	getCtxOtherFunc ffi.Fun
+
 	// LLAMA_API void llama_set_embeddings(struct llama_context * ctx, bool embeddings);
 	setEmbeddingsFunc ffi.Fun
 
@@ -275,6 +278,10 @@ func loadContextFuncs(lib loader.Lib) error {
 
 	if getModelFunc, err = lib.Prep("llama_get_model", &ffi.TypePointer, &ffi.TypePointer); err != nil {
 		return loadError("llama_get_model", err)
+	}
+
+	if getCtxOtherFunc, err = lib.Prep("llama_get_ctx_other", &ffi.TypePointer, &ffi.TypePointer); err != nil {
+		return loadError("llama_get_ctx_other", err)
 	}
 
 	if setEmbeddingsFunc, err = lib.Prep("llama_set_embeddings", &ffi.TypeVoid, &ffi.TypePointer, &ffi.TypeUint8); err != nil {
@@ -596,6 +603,18 @@ func GetModel(ctx Context) Model {
 	getModelFunc.Call(unsafe.Pointer(&model), unsafe.Pointer(&ctx))
 
 	return model
+}
+
+// GetCtxOther returns the context paired through ContextParams.CtxOther, such as the target context of a draft context.
+// It returns 0 when there is none.
+func GetCtxOther(ctx Context) Context {
+	var other Context
+	if ctx == 0 {
+		return other
+	}
+	getCtxOtherFunc.Call(unsafe.Pointer(&other), unsafe.Pointer(&ctx))
+
+	return other
 }
 
 // SetEmbeddings sets whether the context outputs embeddings or not.

@@ -359,6 +359,17 @@ type ModelParams struct {
 	LoadMTP                  uint8     // whether to load MTP layers (bool as uint8)
 }
 
+// DFlashVariant is the head on the block of a DFlash draft model.
+type DFlashVariant int32
+
+const (
+	DFlashVariantNone     DFlashVariant = -1 // not a DFlash draft model
+	DFlashVariantDFlash   DFlashVariant = 0
+	DFlashVariantDFlash2  DFlashVariant = 1
+	DFlashVariantDSpark   DFlashVariant = 2
+	DFlashVariantLiliCorr DFlashVariant = 3
+)
+
 // ContextParams controls the parameters available for the model context
 type ContextType int32
 

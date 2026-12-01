@@ -1142,3 +1142,30 @@ func TestSetAbortCallbackManyTimes(t *testing.T) {
 		t.Fatalf("Decode after clearing the callback = %d, %v, want 0", ret, err)
 	}
 }
+
+func TestGetCtxOther(t *testing.T) {
+	if other := GetCtxOther(0); other != 0 {
+		t.Fatalf("GetCtxOther returned %v for a zero context", other)
+	}
+
+	modelFile := testModelFileName(t)
+
+	testSetup(t)
+	defer testCleanup(t)
+
+	model, err := ModelLoadFromFile(modelFile, ModelDefaultParams())
+	if err != nil {
+		t.Fatalf("ModelLoadFromFile failed: %v", err)
+	}
+	defer ModelFree(model)
+
+	ctx, err := InitFromModel(model, ContextDefaultParams())
+	if err != nil {
+		t.Fatalf("InitFromModel failed: %v", err)
+	}
+	defer Free(ctx)
+
+	if other := GetCtxOther(ctx); other != 0 {
+		t.Fatalf("GetCtxOther returned %v for an unpaired context", other)
+	}
+}
