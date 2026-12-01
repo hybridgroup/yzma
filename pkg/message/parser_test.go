@@ -651,3 +651,17 @@ func TestParseToolCalls_StrayLeadingClosingTag(t *testing.T) {
 		})
 	}
 }
+
+func TestParseToolCalls_UnclosedToolCallMultipleQwenFunctions(t *testing.T) {
+	input := "<tool_call><function=a><parameter=x>1</parameter></function><function=b><parameter=y>2</parameter></function>"
+	calls := ParseToolCalls(input)
+	if len(calls) != 2 {
+		t.Fatalf("expected 2 calls, got %d (%+v)", len(calls), calls)
+	}
+	if calls[0].Function.Name != "a" || calls[0].Function.Arguments["x"] != "1" {
+		t.Errorf("call[0]: got %+v, want a(x=1)", calls[0])
+	}
+	if calls[1].Function.Name != "b" || calls[1].Function.Arguments["y"] != "2" {
+		t.Errorf("call[1]: got %+v, want b(y=2)", calls[1])
+	}
+}
