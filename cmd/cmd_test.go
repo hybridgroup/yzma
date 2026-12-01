@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/hybridgroup/yzma/pkg/download"
@@ -135,8 +136,8 @@ func TestInstallCmdValidation(t *testing.T) {
 		t.Fatalf("expected ErrInvalidDigest, got %v", err)
 	}
 
-	if _, err := runCLICommand(t, InstallCmd, "--lib", upgradeDir, "--upgrade", "--os", "wasm", "--verify", "bogus"); err == nil {
-		t.Fatal("expected error for invalid verify policy")
+	if _, err := runCLICommand(t, InstallCmd, "--lib", upgradeDir, "--upgrade", "--os", "wasm", "--verify", "bogus"); err == nil || !strings.Contains(err.Error(), "unknown verify policy") {
+		t.Fatalf("expected unknown verify policy error, got %v", err)
 	}
 }
 
