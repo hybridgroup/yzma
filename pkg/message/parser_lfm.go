@@ -49,7 +49,8 @@ func stripLFMToolCallBlocks(s string) string {
 func parseLFMToolCalls(content string) []ToolCall {
 	var calls []ToolCall
 	for _, block := range lfmToolCallBlocks(content) {
-		if strings.HasPrefix(block, "{") || strings.HasPrefix(block, "[{") {
+		if strings.HasPrefix(block, "{") ||
+			(strings.HasPrefix(block, "[") && strings.HasPrefix(strings.TrimSpace(block[1:]), "{")) {
 			calls = append(calls, parseLFMJSONToolCalls(block)...)
 			continue
 		}
