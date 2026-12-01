@@ -79,13 +79,15 @@ func parseMistralToolCalls(content string) []ToolCall {
 			}
 		}
 
-		calls = append(calls, ToolCall{
-			Type: "function",
-			Function: ToolFunction{
-				Name:      name,
-				Arguments: args,
-			},
-		})
+		if name != "" {
+			calls = append(calls, ToolCall{
+				Type: "function",
+				Function: ToolFunction{
+					Name:      name,
+					Arguments: args,
+				},
+			})
+		}
 	}
 
 	return calls
@@ -108,13 +110,17 @@ func findJSONObjectEnd(s string) int {
 		}
 		switch c {
 		case '"':
-			inString = true
+			if depth > 0 {
+				inString = true
+			}
 		case '{':
 			depth++
 		case '}':
-			depth--
-			if depth == 0 {
-				return i + 1
+			if depth > 0 {
+				depth--
+				if depth == 0 {
+					return i + 1
+				}
 			}
 		}
 	}

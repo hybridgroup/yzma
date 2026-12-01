@@ -167,3 +167,27 @@ func TestFindJSONObjectEnd_EscapedBraceInString(t *testing.T) {
 		t.Errorf("got %d, want %d", got, 17)
 	}
 }
+
+func TestFindJSONObjectEnd_StrayLeadingBraceAndQuote(t *testing.T) {
+	s := `} {"key": "value"} extra`
+	got := findJSONObjectEnd(s)
+	if got != 18 {
+		t.Errorf("stray leading brace: got %d, want 18", got)
+	}
+
+	s2 := `" {"key": "value"} extra`
+	got2 := findJSONObjectEnd(s2)
+	if got2 != 18 {
+		t.Errorf("stray leading quote: got %d, want 18", got2)
+	}
+}
+
+func TestParseMistralToolCalls_SkipsEmptyName(t *testing.T) {
+	calls := ParseToolCalls(`[TOOL_CALLS][ARGS]{"x":1}[TOOL_CALLS]ping[ARGS]{"host":"localhost"}`)
+	if len(calls) != 1 {
+		t.Fatalf("expected 1 call, got %d (%+v)", len(calls), calls)
+	}
+	if calls[0].Function.Name != "ping" || calls[0].Function.Arguments["host"] != "localhost" {
+		t.Errorf("got %+v, want ping(host=localhost)", calls[0])
+	}
+}

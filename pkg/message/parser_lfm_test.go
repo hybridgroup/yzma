@@ -163,3 +163,17 @@ func TestLFMStopMarkers(t *testing.T) {
 		}
 	}
 }
+
+func TestParseLFMToolCalls_PrettyJSONArray(t *testing.T) {
+	response := "<|tool_call_start|>[\n  {\"name\": \"get_weather\", \"arguments\": {\"location\": \"NYC\"}},\n  {\"name\": \"get_time\", \"arguments\": {\"tz\": \"UTC\"}}\n]<|tool_call_end|>"
+	calls := ParseToolCalls(response)
+	if len(calls) != 2 {
+		t.Fatalf("expected 2 calls, got %d (%+v)", len(calls), calls)
+	}
+	if calls[0].Function.Name != "get_weather" || calls[0].Function.Arguments["location"] != "NYC" {
+		t.Errorf("call[0]: got %+v", calls[0])
+	}
+	if calls[1].Function.Name != "get_time" || calls[1].Function.Arguments["tz"] != "UTC" {
+		t.Errorf("call[1]: got %+v", calls[1])
+	}
+}
