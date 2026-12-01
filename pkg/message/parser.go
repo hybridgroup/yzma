@@ -84,11 +84,12 @@ func parseToolCalls(content string) []ToolCall {
 }
 
 // repairJSON attempts to fix truncated JSON by appending missing closing braces
-// and brackets. It counts unmatched openers, skipping string contents, and
-// appends the corresponding closers. Returns the repaired string; if the input
-// is already valid JSON the original is returned unchanged.
+// and brackets in reverse nesting order. It tracks unmatched openers on a stack,
+// skipping string contents, and appends the corresponding closers. Returns the
+// repaired string; if the input is already balanced the original is returned
+// unchanged.
 func repairJSON(s string) string {
-	var braces, brackets int
+	var closers []byte
 	inStr := false
 	for i := 0; i < len(s); i++ {
 		c := s[i]
@@ -104,29 +105,23 @@ func repairJSON(s string) string {
 		case '"':
 			inStr = true
 		case '{':
-			braces++
-		case '}':
-			if braces > 0 {
-				braces--
-			}
+			closers = append(closers, '}')
 		case '[':
-			brackets++
-		case ']':
-			if brackets > 0 {
-				brackets--
+			closers = append(closers, ']')
+		case '}', ']':
+			if n := len(closers); n > 0 && closers[n-1] == c {
+				closers = closers[:n-1]
 			}
 		}
 	}
-	if braces == 0 && brackets == 0 {
+	if len(closers) == 0 {
 		return s
 	}
 	var b strings.Builder
+	b.Grow(len(s) + len(closers))
 	b.WriteString(s)
-	for i := 0; i < brackets; i++ {
-		b.WriteByte(']')
-	}
-	for i := 0; i < braces; i++ {
-		b.WriteByte('}')
+	for i := len(closers) - 1; i >= 0; i-- {
+		b.WriteByte(closers[i])
 	}
 	return b.String()
 }
@@ -171,28 +166,29 @@ func flattenNestedArguments(argsMap map[string]interface{}) map[string]interface
 func parseStandardToolCalls(response string) []ToolCall {
 	var calls []ToolCall
 
-	start := strings.Index(response, "<tool_call>")
-	end := strings.Index(response, "</tool_call>")
+	for {
+		start := strings.Index(response, "<tool_call>")
+		if start == -1 {
+			break
+		}
+		after := response[start+len("<tool_call>"):]
+		end := strings.Index(after, "</tool_call>")
+		if end == -1 {
+			// Handle an unclosed <tool_call> block — no </tool_call> found.
+			// Treat everything after the opening tag as the JSON content.
+			content := strings.TrimSpace(after)
+			if c := parseOneStandardToolCall(content); c != nil {
+				calls = append(calls, *c)
+			}
+			break
+		}
 
-	for start != -1 && end != -1 && start < end {
-		content := strings.TrimSpace(response[start+len("<tool_call>") : end])
-
+		content := strings.TrimSpace(after[:end])
 		if c := parseOneStandardToolCall(content); c != nil {
 			calls = append(calls, *c)
 		}
 
-		response = response[end+len("</tool_call>"):]
-		start = strings.Index(response, "<tool_call>")
-		end = strings.Index(response, "</tool_call>")
-	}
-
-	// Handle an unclosed <tool_call> block — no </tool_call> found.
-	// Treat everything after the opening tag as the JSON content.
-	if start != -1 && end == -1 {
-		content := strings.TrimSpace(response[start+len("<tool_call>"):])
-		if c := parseOneStandardToolCall(content); c != nil {
-			calls = append(calls, *c)
-		}
+		response = after[end+len("</tool_call>"):]
 	}
 
 	return calls

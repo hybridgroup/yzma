@@ -580,3 +580,74 @@ func TestParseToolCalls_Phi4_PipeToolCallTag_Unclosed(t *testing.T) {
 		t.Errorf("expected angle %q, got %q", "90", calls[0].Function.Arguments["angle"])
 	}
 }
+
+func TestRepairJSON_NestedNestingOrder(t *testing.T) {
+	// Object nested inside an array must close `}` before `]`.
+	truncated := `{"name":"search","arguments":{"filters":[{"tag":"go"`
+	got := repairJSON(truncated)
+	want := `{"name":"search","arguments":{"filters":[{"tag":"go"}]}}`
+	if got != want {
+		t.Fatalf("repairJSON:\ngot  %s\nwant %s", got, want)
+	}
+
+	// End-to-end recovery via ParseToolCalls.
+	calls := ParseToolCalls("<tool_call>\n" + truncated + "\n</tool_call>")
+	if len(calls) != 1 {
+		t.Fatalf("expected 1 call, got %d", len(calls))
+	}
+	if calls[0].Function.Name != "search" {
+		t.Errorf("name: got %q, want %q", calls[0].Function.Name, "search")
+	}
+	if calls[0].Function.Arguments["filters"] != `[{"tag":"go"}]` {
+		t.Errorf("filters: got %q, want %q", calls[0].Function.Arguments["filters"], `[{"tag":"go"}]`)
+	}
+}
+
+func TestParseToolCalls_StrayLeadingClosingTag(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		wantName string
+		wantArg  string
+	}{
+		{
+			name:     "closed_block_after_stray_close",
+			input:    "</tool_call>\n<tool_call>{\"name\":\"ping\",\"arguments\":{\"host\":\"localhost\"}}</tool_call>",
+			wantName: "ping",
+			wantArg:  "localhost",
+		},
+		{
+			name:     "unclosed_block_after_stray_close",
+			input:    "</tool_call>\n<tool_call>{\"name\":\"ping\",\"arguments\":{\"host\":\"localhost\"}}",
+			wantName: "ping",
+			wantArg:  "localhost",
+		},
+		{
+			name:     "wrapped_qwen_after_stray_close_not_duplicated",
+			input:    "</tool_call>\n<tool_call><function=ping><parameter=host>localhost</parameter></function></tool_call>",
+			wantName: "ping",
+			wantArg:  "localhost",
+		},
+		{
+			name:     "unclosed_wrapped_qwen_not_duplicated",
+			input:    "<tool_call><function=ping><parameter=host>localhost</parameter></function>",
+			wantName: "ping",
+			wantArg:  "localhost",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := ParseToolCalls(tc.input)
+			if len(calls) != 1 {
+				t.Fatalf("expected 1 call, got %d (%+v)", len(calls), calls)
+			}
+			if calls[0].Function.Name != tc.wantName {
+				t.Errorf("name: got %q, want %q", calls[0].Function.Name, tc.wantName)
+			}
+			if calls[0].Function.Arguments["host"] != tc.wantArg {
+				t.Errorf("host: got %q, want %q", calls[0].Function.Arguments["host"], tc.wantArg)
+			}
+		})
+	}
+}
