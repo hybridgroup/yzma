@@ -125,7 +125,72 @@ func loadAudioStreamFuncs(lib loader.Lib) error {
 
 	hasAudioStream = true
 
+	hasAudioStreamSeq = loadAudioStreamSeqFuncs(lib)
+
 	return nil
+}
+
+var (
+	// MTMD_API bool mtmd_audio_stream_is_seq_start(const mtmd_audio_stream * stream);
+	audioStreamIsSeqStartFunc ffi.Fun
+
+	// MTMD_API int32_t mtmd_helper_audio_stream_get_logit_bias(const mtmd_context * mctx, const struct llama_model * model,
+	//                  llama_logit_bias * out, int32_t n_max);
+	helperAudioStreamGetLogitBiasFunc ffi.Fun
+
+	hasAudioStreamSeq bool
+)
+
+func loadAudioStreamSeqFuncs(lib loader.Lib) bool {
+	var err error
+
+	if audioStreamIsSeqStartFunc, err = lib.Prep("mtmd_audio_stream_is_seq_start", &ffi.TypeUint8, &ffi.TypePointer); err != nil {
+		return false
+	}
+
+	if helperAudioStreamGetLogitBiasFunc, err = lib.Prep("mtmd_helper_audio_stream_get_logit_bias", &ffi.TypeSint32,
+		&ffi.TypePointer, &ffi.TypePointer, &ffi.TypePointer, &ffi.TypeSint32); err != nil {
+		return false
+	}
+
+	return true
+}
+
+// AudioStreamIsSeqStart reports whether the rows of the last step start a new sequence.
+// The caller then drops its sequence before decoding them.
+func AudioStreamIsSeqStart(stream AudioStream) bool {
+	if !hasAudioStreamSeq || stream == 0 {
+		return false
+	}
+	var result ffi.Arg
+	audioStreamIsSeqStartFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&stream))
+	return result.Bool()
+}
+
+// HelperAudioStreamGetLogitBias returns the bias for the text the caller samples
+// while it transcribes an audio stream opened with a prompt.
+func HelperAudioStreamGetLogitBias(ctx Context, model llama.Model) ([]llama.LogitBias, error) {
+	if !hasAudioStreamSeq {
+		return nil, ErrNoAudioStream
+	}
+	if ctx == 0 || model == 0 {
+		return nil, errors.New("invalid mtmd context or model handle")
+	}
+
+	var result ffi.Arg
+	var out *llama.LogitBias
+	var nMax int32
+	helperAudioStreamGetLogitBiasFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&ctx), unsafe.Pointer(&model), unsafe.Pointer(&out), &nMax)
+	n := int32(result)
+	if n <= 0 {
+		return nil, nil
+	}
+
+	bias := make([]llama.LogitBias, n)
+	out = &bias[0]
+	nMax = n
+	helperAudioStreamGetLogitBiasFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&ctx), unsafe.Pointer(&model), unsafe.Pointer(&out), &nMax)
+	return bias[:min(int32(result), n)], nil
 }
 
 // SupportAudioStream reports whether the model supports the realtime audio stream.

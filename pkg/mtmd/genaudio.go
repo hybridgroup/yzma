@@ -3,6 +3,7 @@ package mtmd
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"unsafe"
 
 	"github.com/hybridgroup/yzma/pkg/llama"
@@ -163,16 +164,28 @@ var (
 	// MTMD_API int32_t mtmd_gen_audio_g2p(const mtmd_context * ctx, const char * word, char * buf, size_t buf_size);
 	genAudioG2PFunc ffi.Fun
 
-	hasHelperGenAudio bool
-	hasGenAudioVoice  bool
-	hasGenAudioG2P    bool
+	// MTMD_API int32_t mtmd_helper_gen_audio_max_frames(const mtmd_helper_gen_audio * ctx);
+	helperGenAudioMaxFramesFunc ffi.Fun
+
+	// MTMD_API bool mtmd_helper_gen_audio_next_is_text(mtmd_helper_gen_audio * ctx);
+	helperGenAudioNextIsTextFunc ffi.Fun
+
+	// MTMD_API const llama_logit_bias * mtmd_helper_gen_audio_get_logit_bias(mtmd_helper_gen_audio * ctx, size_t * n_bias);
+	helperGenAudioGetLogitBiasFunc ffi.Fun
+
+	hasHelperGenAudio      bool
+	hasHelperGenAudioMixed bool
+	hasGenAudioVoice       bool
+	hasGenAudioG2P         bool
 )
 
 func loadGenAudioFuncs(lib loader.Lib) error {
 	// Older libraries do not have the audio generation API, so it is optional.
 	hasHelperGenAudio = loadHelperGenAudioFuncs(lib)
+	hasHelperGenAudioMixed = hasHelperGenAudio && loadHelperGenAudioMixedFuncs(lib)
 	hasGenAudioVoice = loadGenAudioVoiceFuncs(lib)
 	hasGenState = loadGenStateFuncs(lib)
+	hasGenProcess = loadGenProcessFuncs(lib)
 
 	var err error
 	genAudioG2PFunc, err = lib.Prep("mtmd_gen_audio_g2p", &ffi.TypeSint32, &ffi.TypePointer, &ffi.TypePointer, &ffi.TypePointer, &ffiTypeSize)
@@ -408,6 +421,73 @@ func HelperGenAudioFlush(gen HelperGenAudio) error {
 		return fmt.Errorf("mtmd_helper_gen_audio_flush failed with status %d", status)
 	}
 	return nil
+}
+
+func loadHelperGenAudioMixedFuncs(lib loader.Lib) bool {
+	var err error
+
+	if helperGenAudioMaxFramesFunc, err = lib.Prep("mtmd_helper_gen_audio_max_frames", &ffi.TypeSint32, &ffi.TypePointer); err != nil {
+		return false
+	}
+
+	if helperGenAudioNextIsTextFunc, err = lib.Prep("mtmd_helper_gen_audio_next_is_text", &ffi.TypeUint8, &ffi.TypePointer); err != nil {
+		return false
+	}
+
+	if helperGenAudioGetLogitBiasFunc, err = lib.Prep("mtmd_helper_gen_audio_get_logit_bias", &ffi.TypePointer, &ffi.TypePointer, &ffi.TypePointer); err != nil {
+		return false
+	}
+
+	return true
+}
+
+// HelperGenAudioMaxFrames returns the frame limit of the model, for a caller without a limit of its own.
+// It returns 0 when HelperGenAudioStepGen stops by itself.
+func HelperGenAudioMaxFrames(gen HelperGenAudio) (int32, error) {
+	if !hasHelperGenAudioMixed {
+		return 0, ErrNoGenAudio
+	}
+	if gen == 0 {
+		return 0, errInvalidGenAudio
+	}
+
+	var result ffi.Arg
+	helperGenAudioMaxFramesFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&gen))
+	return int32(result), nil
+}
+
+// HelperGenAudioNextIsText reports whether the next HelperGenAudioStepGen takes a text token.
+// The caller then samples it from the logits. Otherwise the next step makes an audio frame.
+func HelperGenAudioNextIsText(gen HelperGenAudio) (bool, error) {
+	if !hasHelperGenAudioMixed {
+		return false, ErrNoGenAudio
+	}
+	if gen == 0 {
+		return false, errInvalidGenAudio
+	}
+
+	var result ffi.Arg
+	helperGenAudioNextIsTextFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&gen))
+	return result.Bool(), nil
+}
+
+// HelperGenAudioGetLogitBias returns a copy of the bias for the text tokens the caller samples.
+func HelperGenAudioGetLogitBias(gen HelperGenAudio) ([]llama.LogitBias, error) {
+	if !hasHelperGenAudioMixed {
+		return nil, ErrNoGenAudio
+	}
+	if gen == 0 {
+		return nil, errInvalidGenAudio
+	}
+
+	var bias *llama.LogitBias
+	var n uint64
+	nPtr := &n
+	helperGenAudioGetLogitBiasFunc.Call(unsafe.Pointer(&bias), unsafe.Pointer(&gen), unsafe.Pointer(&nPtr))
+	if bias == nil || n == 0 {
+		return nil, nil
+	}
+	return slices.Clone(unsafe.Slice(bias, n)), nil
 }
 
 // GenAudioVoiceName returns the name of the idx-th preset voice of the model.
