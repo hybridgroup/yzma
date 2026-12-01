@@ -413,3 +413,41 @@ func TestBitmapInitFromBufZeroCtx(t *testing.T) {
 		t.Fatal("BitmapInitFromBuf should return zero Bitmap for zero context")
 	}
 }
+
+func TestBitmapVoiceVideoAndTranscript(t *testing.T) {
+	testSetup(t)
+	defer testCleanup(t)
+
+	if BitmapIsVoice(0) {
+		t.Fatal("BitmapIsVoice returned true for a zero bitmap")
+	}
+	BitmapSetMergeable(0, true)
+	BitmapSetIsVideo(0, true)
+	BitmapSetTranscript(0, "hello")
+
+	data, x, y, err := openImageFile("../../images/domestic_llama.jpg")
+	if err != nil {
+		t.Fatal("could not open file")
+	}
+	bitmap := BitmapInit(x, y, data)
+	defer BitmapFree(bitmap)
+
+	if BitmapIsVoice(bitmap) {
+		t.Fatal("BitmapIsVoice returned true for an image bitmap")
+	}
+	BitmapSetMergeable(bitmap, true)
+	BitmapSetIsVideo(bitmap, true)
+
+	samples := make([]float32, 1600)
+	audio := BitmapInitFromAudio(uint64(len(samples)), &samples[0])
+	if audio == 0 {
+		t.Fatal("BitmapInitFromAudio failed")
+	}
+	defer BitmapFree(audio)
+
+	if BitmapIsVoice(audio) {
+		t.Fatal("BitmapIsVoice returned true for an audio bitmap")
+	}
+	BitmapSetTranscript(audio, "hello from yzma")
+	BitmapSetTranscript(audio, "")
+}

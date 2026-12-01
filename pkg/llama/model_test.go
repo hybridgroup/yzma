@@ -1083,3 +1083,30 @@ func TestModelMetaArrTTSDicts(t *testing.T) {
 		t.Fatal("ModelMetaArrStr with a negative index did not return false")
 	}
 }
+
+func TestModelDFlash(t *testing.T) {
+	if v := ModelDFlashVariant(0); v != DFlashVariantNone {
+		t.Fatalf("ModelDFlashVariant returned %d for a zero model", v)
+	}
+	if k := ModelDFlashSelectorTopK(0); k != 0 {
+		t.Fatalf("ModelDFlashSelectorTopK returned %d for a zero model", k)
+	}
+
+	modelFile := testModelFileName(t)
+
+	testSetup(t)
+	defer testCleanup(t)
+
+	model, err := ModelLoadFromFile(modelFile, ModelDefaultParams())
+	if err != nil {
+		t.Fatalf("ModelLoadFromFile failed: %v", err)
+	}
+	defer ModelFree(model)
+
+	if v := ModelDFlashVariant(model); v != DFlashVariantNone {
+		t.Fatalf("ModelDFlashVariant returned %d for a model that is not a drafter", v)
+	}
+	if k := ModelDFlashSelectorTopK(model); k != 0 {
+		t.Fatalf("ModelDFlashSelectorTopK returned %d for a model that is not a drafter", k)
+	}
+}

@@ -98,6 +98,12 @@ var (
 	// LLAMA_API uint32_t llama_model_target_layer_ids_n(const struct llama_model * model);
 	modelTargetLayerIDsNFunc ffi.Fun
 
+	// LLAMA_API enum llama_dflash_variant llama_model_dflash_variant(const struct llama_model * model);
+	modelDFlashVariantFunc ffi.Fun
+
+	// LLAMA_API int32_t llama_model_dflash_selector_top_k(const struct llama_model * model);
+	modelDFlashSelectorTopKFunc ffi.Fun
+
 	// LLAMA_API int32_t llama_model_n_head     (const struct llama_model * model);
 	modelNHeadFunc ffi.Fun
 
@@ -261,6 +267,14 @@ func loadModelFuncs(lib loader.Lib) error {
 
 	if modelTargetLayerIDsNFunc, err = lib.Prep("llama_model_target_layer_ids_n", &ffi.TypeUint32, &ffi.TypePointer); err != nil {
 		return loadError("llama_model_target_layer_ids_n", err)
+	}
+
+	if modelDFlashVariantFunc, err = lib.Prep("llama_model_dflash_variant", &ffi.TypeSint32, &ffi.TypePointer); err != nil {
+		return loadError("llama_model_dflash_variant", err)
+	}
+
+	if modelDFlashSelectorTopKFunc, err = lib.Prep("llama_model_dflash_selector_top_k", &ffi.TypeSint32, &ffi.TypePointer); err != nil {
+		return loadError("llama_model_dflash_selector_top_k", err)
 	}
 
 	if modelNHeadFunc, err = lib.Prep("llama_model_n_head", &ffi.TypeSint32, &ffi.TypePointer); err != nil {
@@ -596,6 +610,29 @@ func ModelTargetLayerIDs(model Model) []int32 {
 	}
 
 	return slices.Clone(unsafe.Slice(ids, uint32(n)))
+}
+
+// ModelDFlashVariant returns the DFlash variant of a draft model, or DFlashVariantNone.
+func ModelDFlashVariant(model Model) DFlashVariant {
+	if model == 0 {
+		return DFlashVariantNone
+	}
+	var result ffi.Arg
+	modelDFlashVariantFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&model))
+
+	return DFlashVariant(int32(result))
+}
+
+// ModelDFlashSelectorTopK returns how many candidate tokens a DFlash2 draft keeps per block position.
+// It returns 0 when the model has no selector head.
+func ModelDFlashSelectorTopK(model Model) int32 {
+	if model == 0 {
+		return 0
+	}
+	var result ffi.Arg
+	modelDFlashSelectorTopKFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&model))
+
+	return int32(result)
 }
 
 // ModelNHead returns the number of attention heads in the Model.

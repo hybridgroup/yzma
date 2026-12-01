@@ -84,6 +84,18 @@ var (
 	//     the data is in float format (PCM F32)
 	// MTMD_API mtmd_bitmap * mtmd_bitmap_init_from_audio(size_t n_samples, const float * data);
 	bitmapInitFromAudioFunc ffi.Fun
+
+	// MTMD_API bool mtmd_bitmap_is_voice(const mtmd_bitmap * bitmap);
+	bitmapIsVoiceFunc ffi.Fun
+
+	// MTMD_API void mtmd_bitmap_set_mergeable(mtmd_bitmap * bitmap, bool mergeable);
+	bitmapSetMergeableFunc ffi.Fun
+
+	// MTMD_API void mtmd_bitmap_set_is_video(mtmd_bitmap * bitmap, bool is_video);
+	bitmapSetIsVideoFunc ffi.Fun
+
+	// MTMD_API void mtmd_bitmap_set_transcript(mtmd_bitmap * bitmap, const char * transcript);
+	bitmapSetTranscriptFunc ffi.Fun
 )
 
 func loadBitmapFuncs(lib loader.Lib) error {
@@ -139,6 +151,22 @@ func loadBitmapFuncs(lib loader.Lib) error {
 
 	if bitmapInitFromAudioFunc, err = lib.Prep("mtmd_bitmap_init_from_audio", &ffi.TypePointer, &ffi.TypeUint64, &ffi.TypePointer); err != nil {
 		return loadError("mtmd_bitmap_init_from_audio", err)
+	}
+
+	if bitmapIsVoiceFunc, err = lib.Prep("mtmd_bitmap_is_voice", &ffi.TypeUint8, &ffi.TypePointer); err != nil {
+		return loadError("mtmd_bitmap_is_voice", err)
+	}
+
+	if bitmapSetMergeableFunc, err = lib.Prep("mtmd_bitmap_set_mergeable", &ffi.TypeVoid, &ffi.TypePointer, &ffi.TypeUint8); err != nil {
+		return loadError("mtmd_bitmap_set_mergeable", err)
+	}
+
+	if bitmapSetIsVideoFunc, err = lib.Prep("mtmd_bitmap_set_is_video", &ffi.TypeVoid, &ffi.TypePointer, &ffi.TypeUint8); err != nil {
+		return loadError("mtmd_bitmap_set_is_video", err)
+	}
+
+	if bitmapSetTranscriptFunc, err = lib.Prep("mtmd_bitmap_set_transcript", &ffi.TypeVoid, &ffi.TypePointer, &ffi.TypePointer); err != nil {
+		return loadError("mtmd_bitmap_set_transcript", err)
 	}
 
 	return nil
@@ -294,6 +322,45 @@ func BitmapSetId(bitmap Bitmap, id string) {
 	}
 	idPtr, _ := utils.BytePtrFromString(id)
 	bitmapSetIdFunc.Call(nil, unsafe.Pointer(&bitmap), unsafe.Pointer(&idPtr))
+}
+
+// BitmapIsVoice reports whether the bitmap is a voice, such as one from GenAudioGetVoice.
+func BitmapIsVoice(bitmap Bitmap) bool {
+	if bitmap == 0 {
+		return false
+	}
+	var result ffi.Arg
+	bitmapIsVoiceFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&bitmap))
+	return result.Bool()
+}
+
+// BitmapSetMergeable sets whether some video models may merge the bitmap with an adjacent mergeable bitmap.
+func BitmapSetMergeable(bitmap Bitmap, mergeable bool) {
+	if bitmap == 0 {
+		return
+	}
+	bitmapSetMergeableFunc.Call(nil, unsafe.Pointer(&bitmap), &mergeable)
+}
+
+// BitmapSetIsVideo marks the bitmap as video. A video frame must be both mergeable and video.
+func BitmapSetIsVideo(bitmap Bitmap, isVideo bool) {
+	if bitmap == 0 {
+		return
+	}
+	bitmapSetIsVideoFunc.Call(nil, unsafe.Pointer(&bitmap), &isVideo)
+}
+
+// BitmapSetTranscript sets the transcript of an audio bitmap.
+// Some TTS models use it to clone the speaker voice more closely. An empty string clears it.
+func BitmapSetTranscript(bitmap Bitmap, transcript string) {
+	if bitmap == 0 {
+		return
+	}
+	var p *byte
+	if transcript != "" {
+		p, _ = utils.BytePtrFromString(transcript)
+	}
+	bitmapSetTranscriptFunc.Call(nil, unsafe.Pointer(&bitmap), unsafe.Pointer(&p))
 }
 
 // BitmapInitFromAudio initializes a Bitmap from audio data (PCM F32).

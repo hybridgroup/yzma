@@ -172,6 +172,7 @@ func loadGenAudioFuncs(lib loader.Lib) error {
 	// Older libraries do not have the audio generation API, so it is optional.
 	hasHelperGenAudio = loadHelperGenAudioFuncs(lib)
 	hasGenAudioVoice = loadGenAudioVoiceFuncs(lib)
+	hasGenState = loadGenStateFuncs(lib)
 
 	var err error
 	genAudioG2PFunc, err = lib.Prep("mtmd_gen_audio_g2p", &ffi.TypeSint32, &ffi.TypePointer, &ffi.TypePointer, &ffi.TypePointer, &ffiTypeSize)
