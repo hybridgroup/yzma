@@ -142,3 +142,96 @@ func TestStripMarkup_GPT_OnlyToolCall(t *testing.T) {
 		t.Errorf("got %q, want %q", got, "")
 	}
 }
+
+func TestParseGPTToolCalls_PrecedingProseWithPeriodsAndDecimals(t *testing.T) {
+	tests := []struct {
+		name     string
+		content  string
+		wantName string
+		wantLoc  string
+	}{
+		{
+			name:     "sentence period before tool call",
+			content:  `Let me check the weather. .get_weather <|message|>{"location": "NYC"}`,
+			wantName: "get_weather",
+			wantLoc:  "NYC",
+		},
+		{
+			name:     "decimal number before tool call",
+			content:  `Wait 1.5 seconds. .get_weather <|message|>{"location": "LA"}`,
+			wantName: "get_weather",
+			wantLoc:  "LA",
+		},
+		{
+			name:     "newline before marker",
+			content:  "Checking now.\n.get_weather\n<|message|>{\"location\": \"SF\"}",
+			wantName: "get_weather",
+			wantLoc:  "SF",
+		},
+		{
+			name:     "stray marker without function name followed by valid call",
+			content:  `Trailing dot. <|message|>ignored .get_weather <|message|>{"location": "BOS"}`,
+			wantName: "get_weather",
+			wantLoc:  "BOS",
+		},
+		{
+			name:     "harmony constrain token between function name and marker",
+			content:  `Checking 1.5x. to=functions.get_weather <|constrain|>json<|message|>{"location": "SEA"}`,
+			wantName: "get_weather",
+			wantLoc:  "SEA",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := parseGPTToolCalls(tc.content)
+			if len(calls) != 1 {
+				t.Fatalf("expected 1 call, got %d (%+v)", len(calls), calls)
+			}
+			if calls[0].Function.Name != tc.wantName {
+				t.Errorf("name: got %q, want %q", calls[0].Function.Name, tc.wantName)
+			}
+			if calls[0].Function.Arguments["location"] != tc.wantLoc {
+				t.Errorf("location: got %q, want %q", calls[0].Function.Arguments["location"], tc.wantLoc)
+			}
+		})
+	}
+}
+
+func TestStripMarkup_GPT_PreservesPrecedingProseWithPeriods(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "sentence period before tool call",
+			in:   `Let me check. .get_weather <|message|>{"location": "NYC"}`,
+			want: "Let me check.",
+		},
+		{
+			name: "decimal number before tool call",
+			in:   `Wait 1.5 seconds. .get_weather <|message|>{"location": "NYC"}`,
+			want: "Wait 1.5 seconds.",
+		},
+		{
+			name: "stray marker after sentence period does not strip sentence period",
+			in:   `Done. <|message|>ok`,
+			want: "Done. <|message|>ok",
+		},
+		{
+			name: "decimal followed by prose before stray marker is preserved",
+			in:   `Wait 1.5 seconds <|message|>ok`,
+			want: "Wait 1.5 seconds <|message|>ok",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := StripMarkup(tc.in)
+			if got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
