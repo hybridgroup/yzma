@@ -72,7 +72,7 @@ func Open(modelPath string, opts Options) (*Decider, error) {
 	d.family = t
 	d.entropyConfidence = t.kind == typeVllmDecision2 || t.kind == typeVllmD3
 	d.medianScore = t.isLfm3()
-	t.pack = t.isLfm3() && d.b.hasDecisionGroup()
+	t.pack = t.isLfm3() && d.b.hasAttnScope()
 	// Clef reads the options of a choice question sorted, so their order does not matter.
 	if t.kind == typeClef {
 		d.bothOrders = false

@@ -15,13 +15,13 @@ const (
 	headOption   = "<<clef:option>>"
 )
 
-// The decision order of a token, the same values as llama_decision_order.
+// The type of a span, the same values as llama_pool_span_type.
 const (
-	orderNone           int32 = 0
-	orderQuestionNoul   int32 = 1
-	orderQuestionChoice int32 = 2
-	orderQuestionScore  int32 = 3
-	orderOption         int32 = 4
+	spanNone           int32 = 0
+	spanQuestionNoul   int32 = 1
+	spanQuestionChoice int32 = 2
+	spanQuestionScore  int32 = 3
+	spanOption         int32 = 4
 )
 
 // The tojson filter of the Go templates escapes these characters and the one
@@ -108,28 +108,35 @@ func (t *typed) headPrompt(state string, qs []Question) (*rendered, [][]typedOpt
 	r := &rendered{prefixLen: -1}
 	next := 0
 	for _, piece := range strings.Split(prompt, headSep) {
-		order := orderNone
+		typ := spanNone
 		if rest, ok := strings.CutPrefix(piece, headQuestion); ok {
 			if next >= len(qs) {
 				return nil, nil, errLayout
 			}
-			piece, order = rest, questionOrder(qs[next].Type)
+			piece, typ = rest, questionSpan(qs[next].Type)
 			next++
 		} else if rest, ok := strings.CutPrefix(piece, headOption); ok {
-			piece, order = rest, orderOption
+			piece, typ = rest, spanOption
 			r.nScores++
 		}
 
 		ids := t.enc(piece)
-		if order != orderNone && len(ids) == 0 {
+		if typ != spanNone && len(ids) == 0 {
 			return nil, nil, fmt.Errorf("%w: the instructions and the options of a question must not be empty", ErrQuestion)
 		}
-		if order != orderNone && r.prefixLen < 0 {
+		if typ != spanNone && r.prefixLen < 0 {
 			r.prefixLen = len(r.ids)
+		}
+
+		// Each question and each option is one span.
+		var span int32
+		if typ != spanNone {
+			r.spanTypes = append(r.spanTypes, typ)
+			span = int32(len(r.spanTypes))
 		}
 		r.ids = append(r.ids, ids...)
 		for range ids {
-			r.order = append(r.order, order)
+			r.span = append(r.span, span)
 		}
 	}
 	if next != len(qs) || r.nScores != total || r.prefixLen < 0 {
@@ -139,14 +146,14 @@ func (t *typed) headPrompt(state string, qs []Question) (*rendered, [][]typedOpt
 	return r, opts, nil
 }
 
-func questionOrder(t Type) int32 {
+func questionSpan(t Type) int32 {
 	switch t {
 	case TypeNoul:
-		return orderQuestionNoul
+		return spanQuestionNoul
 	case TypeChoice:
-		return orderQuestionChoice
+		return spanQuestionChoice
 	}
-	return orderQuestionScore
+	return spanQuestionScore
 }
 
 // decideHead scores qs with a decision head in the llama.cpp graph. Clef reads

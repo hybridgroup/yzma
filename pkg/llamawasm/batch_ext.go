@@ -29,6 +29,9 @@ type batchExt struct {
 	ordered   bool
 	group     []int32
 	grouped   bool
+	span      []int32
+	spanned   bool
+	spanTypes []int32
 }
 
 // ProcessType selects how [Process] runs a [BatchExt].
@@ -41,6 +44,8 @@ const (
 
 // DecisionOrder marks the entries that a decision head (clef, vllm-decision2) reads.
 // A run of entries with the same value is one span, and spans must be separated by [DecisionOrderNone].
+//
+// Deprecated: ABI version 16 replaces it with [PoolSpanType].
 type DecisionOrder int32
 
 const (
@@ -49,6 +54,18 @@ const (
 	DecisionOrderQuestionChoice DecisionOrder = 2
 	DecisionOrderQuestionScore  DecisionOrder = 3
 	DecisionOrderOption         DecisionOrder = 4
+)
+
+// PoolSpanType is the role of a pool span, read by a decision head (clef, vllm-decision2).
+// An option belongs to the last question before it.
+type PoolSpanType int32
+
+const (
+	PoolSpanTypeDefault                PoolSpanType = 0
+	PoolSpanTypeDecisionQuestionNoul   PoolSpanType = 1
+	PoolSpanTypeDecisionQuestionChoice PoolSpanType = 2
+	PoolSpanTypeDecisionQuestionScore  PoolSpanType = 3
+	PoolSpanTypeDecisionOption         PoolSpanType = 4
 )
 
 // Errors reported by the [BatchExt] functions. They match the llama package errors.
@@ -65,6 +82,9 @@ var (
 
 	// ErrBatchExtNoDecisionGroup means the module predates decision groups, which arrived in ABI version 15.
 	ErrBatchExtNoDecisionGroup = errors.New("llamawasm: this llama.cpp module has no decision groups, install a newer build")
+
+	// ErrNoPoolSpan means the module predates pool spans, which arrived in ABI version 16.
+	ErrNoPoolSpan = errors.New("llamawasm: this llama.cpp module has no pool spans, install a newer build")
 
 	// ErrNoBatchExtEmbd means the module predates embeddings in an extended batch, which arrived in ABI version 14.
 	ErrNoBatchExtEmbd = errors.New("llamawasm: this llama.cpp module has no embeddings in an extended batch, install a newer build")
@@ -108,8 +128,9 @@ func BatchExtClear(batch BatchExt) error {
 	}
 	b.tokens, b.pos, b.posSet = b.tokens[:0], b.pos[:0], b.posSet[:0]
 	b.seqs, b.outputs, b.order, b.group = b.seqs[:0], b.outputs[:0], b.order[:0], b.group[:0]
+	b.span, b.spanTypes = b.span[:0], b.spanTypes[:0]
 	b.embd, b.state = b.embd[:0], b.state[:0]
-	b.ordered, b.grouped, b.needsEmbd = false, false, false
+	b.ordered, b.grouped, b.spanned, b.needsEmbd = false, false, false, false
 
 	return nil
 }
@@ -249,6 +270,8 @@ func BatchExtSetPos(batch BatchExt, idx int32, pos ...Pos) error {
 }
 
 // BatchExtSetDecisionOrder sets which part of a decision prompt the entry at idx belongs to.
+//
+// Deprecated: ABI version 16 removes it, use [BatchExtSetPoolSpan] and [BatchExtSetPoolSpanType].
 func BatchExtSetDecisionOrder(batch BatchExt, idx int32, order DecisionOrder) error {
 	b, err := batch.entry(idx)
 	if err != nil {
@@ -265,7 +288,16 @@ func BatchExtSetDecisionOrder(batch BatchExt, idx int32, order DecisionOrder) er
 
 // BatchExtSetDecisionGroup packs questions after a shared state in one sequence, for contexts without memory only.
 // Group 0 is the shared state and group k > 0 is the k-th question. It returns [ErrBatchExtNoDecisionGroup] when the module does not have it.
+//
+// Deprecated: ABI version 16 renames it, use [BatchExtSetAttnScope].
 func BatchExtSetDecisionGroup(batch BatchExt, idx int32, group int32) error {
+	return BatchExtSetAttnScope(batch, idx, group)
+}
+
+// BatchExtSetAttnScope packs entries after a shared prefix in one sequence, for contexts without memory only.
+// Scope 0 is seen by all, and the full attention layers hide scope k > 0 from the other scopes.
+// It returns [ErrBatchExtNoDecisionGroup] when the module does not have it.
+func BatchExtSetAttnScope(batch BatchExt, idx int32, scope int32) error {
 	if !has("_yzma_process_ext") {
 		return ErrBatchExtNoDecisionGroup
 	}
@@ -273,11 +305,53 @@ func BatchExtSetDecisionGroup(batch BatchExt, idx int32, group int32) error {
 	if err != nil {
 		return err
 	}
-	if group < 0 {
-		return fmt.Errorf("%w: set decision group at index %d", ErrBatchExtRejected, idx)
+	if scope < 0 {
+		return fmt.Errorf("%w: set attention scope at index %d", ErrBatchExtRejected, idx)
 	}
-	b.group[idx] = group
+	b.group[idx] = scope
 	b.grouped = true
+
+	return nil
+}
+
+// BatchExtSetPoolSpan sets the pool span of the entry at idx. Span 0 is the default and means no span.
+// A span is one run of entries in one sequence, and spans cannot overlap. A batch with spans must fit in one ubatch.
+// It returns [ErrNoPoolSpan] when the module does not have it.
+func BatchExtSetPoolSpan(batch BatchExt, idx int32, span int32) error {
+	if !has("_yzma_process_span") {
+		return ErrNoPoolSpan
+	}
+	b, err := batch.entry(idx)
+	if err != nil {
+		return err
+	}
+	if span < 0 {
+		return fmt.Errorf("%w: set pool span at index %d", ErrBatchExtRejected, idx)
+	}
+	b.span[idx] = span
+	b.spanned = true
+
+	return nil
+}
+
+// BatchExtSetPoolSpanType sets the type of a span, which is [PoolSpanTypeDefault] when not set.
+// The span must be from 1 to [NBatch]. It returns [ErrNoPoolSpan] when the module does not have it.
+func BatchExtSetPoolSpanType(batch BatchExt, span int32, typ PoolSpanType) error {
+	if !has("_yzma_process_span") {
+		return ErrNoPoolSpan
+	}
+	b := batch.b
+	if b == nil {
+		return errInvalidBatchExt
+	}
+	if span <= 0 || int(span) > b.cap || typ < PoolSpanTypeDefault || typ > PoolSpanTypeDecisionOption {
+		return fmt.Errorf("%w: set type of pool span %d", ErrBatchExtRejected, span)
+	}
+	for len(b.spanTypes) < int(span) {
+		b.spanTypes = append(b.spanTypes, 0)
+	}
+	b.spanTypes[span-1] = int32(typ)
+	b.spanned = true
 
 	return nil
 }
@@ -306,6 +380,9 @@ func Process(ctx Context, typ ProcessType, batch BatchExt) (int32, error) {
 	}
 	if b.grouped && !has("_yzma_process_ext") {
 		return 0, ErrBatchExtNoDecisionGroup
+	}
+	if b.spanned && b.ordered {
+		return 0, fmt.Errorf("%w: a batch has a decision order or pool spans, not both", ErrBatchExtRejected)
 	}
 
 	nSeqMax := 1
@@ -373,7 +450,25 @@ func Process(ctx Context, typ ProcessType, batch BatchExt) (int32, error) {
 		writeInt32s(groupPtr, b.group)
 	}
 
+	spanPtr, typesPtr := 0, 0
+	if b.spanned {
+		if spanPtr, err = spanScratch.reserve(n * 4); err != nil {
+			return 0, err
+		}
+		writeInt32s(spanPtr, b.span)
+		if len(b.spanTypes) > 0 {
+			if typesPtr, err = spanTypeScratch.reserve(len(b.spanTypes) * 4); err != nil {
+				return 0, err
+			}
+			writeInt32s(typesPtr, b.spanTypes)
+		}
+	}
+
 	if !b.needsEmbd {
+		if b.spanned {
+			return callErr("_yzma_process_span", int(ctx), int(typ), ptr, posPtr, nPos, nSeqPtr, seqPtr, nSeqMax,
+				outPtr, spanPtr, typesPtr, len(b.spanTypes), groupPtr, 0, 0, n)
+		}
 		if b.grouped {
 			return callErr("_yzma_process_ext", int(ctx), int(typ), ptr, posPtr, nPos, nSeqPtr, seqPtr, nSeqMax,
 				outPtr, orderPtr, groupPtr, 0, 0, n)
@@ -403,6 +498,10 @@ func Process(ctx Context, typ ProcessType, batch BatchExt) (int32, error) {
 	}
 	writeInt32s(descPtr, desc)
 
+	if b.spanned {
+		return callErr("_yzma_process_span", int(ctx), int(typ), ptr, posPtr, nPos, nSeqPtr, seqPtr, nSeqMax,
+			outPtr, spanPtr, typesPtr, len(b.spanTypes), groupPtr, embdPtr, descPtr, n)
+	}
 	if b.grouped {
 		return callErr("_yzma_process_ext", int(ctx), int(typ), ptr, posPtr, nPos, nSeqPtr, seqPtr, nSeqMax,
 			outPtr, orderPtr, groupPtr, embdPtr, descPtr, n)
@@ -430,6 +529,7 @@ func (b *batchExt) add(seqID SeqId, token Token, embd []float32) int32 {
 	b.outputs = append(b.outputs, 0)
 	b.order = append(b.order, 0)
 	b.group = append(b.group, 0)
+	b.span = append(b.span, 0)
 	b.embd = append(b.embd, embd)
 	b.state = append(b.state, nil)
 

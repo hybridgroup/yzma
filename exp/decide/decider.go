@@ -492,23 +492,25 @@ func (d *Decider) clear() {
 // part is a run of tokens at positions pos0 onward in seq. slots are absolute
 // positions, and rows are the tokens whose logits are read at each slot.
 // With embd, the whole embeddings output is read at each slot instead.
-// With an order, a decision head reads the part and outputs nScores scores.
+// With spans, a decision head reads the part and outputs nScores scores, one
+// for each option span. span is the span of each token, spanTypes[k-1] the type of span k.
 type part struct {
-	ids     []token
-	pos0    int
-	seq     seqID
-	slots   []int
-	rows    []token
-	embd    bool
-	order   []int32
-	nScores int
+	ids       []token
+	pos0      int
+	seq       seqID
+	slots     []int
+	rows      []token
+	embd      bool
+	span      []int32
+	spanTypes []int32
+	nScores   int
 }
 
 // part returns the tokens of r from from onward in seq.
 func (r *rendered) part(from int, seq seqID) part {
 	p := part{ids: r.ids[from:], pos0: from, seq: seq, slots: r.slots, rows: r.rows, embd: r.embd, nScores: r.nScores}
-	if r.order != nil {
-		p.order = r.order[from:]
+	if r.span != nil {
+		p.span, p.spanTypes = r.span[from:], r.spanTypes
 	}
 	return p
 }
@@ -516,7 +518,7 @@ func (r *rendered) part(from int, seq seqID) part {
 // decode runs all parts in one batch and returns, per part, the logits of its
 // rows or the embeddings at each of its slots.
 func (d *Decider) decode(parts ...part) ([][][]float64, error) {
-	if len(parts) == 1 && parts[0].order != nil {
+	if len(parts) == 1 && parts[0].span != nil {
 		return d.decodeHead(parts[0])
 	}
 
@@ -588,7 +590,7 @@ func (d *Decider) decode(parts ...part) ([][][]float64, error) {
 func (d *Decider) decodeHead(p part) ([][][]float64, error) {
 	first := 0
 	if len(p.ids) > d.ubatch {
-		first = slices.IndexFunc(p.order, func(o int32) bool { return o != 0 })
+		first = slices.IndexFunc(p.span, func(s int32) bool { return s != 0 })
 	}
 	if first < 0 || p.nScores <= 0 {
 		return nil, errLayout
@@ -602,20 +604,26 @@ func (d *Decider) decodeHead(p part) ([][][]float64, error) {
 			return nil, err
 		}
 	}
-	if err := d.b.decodeOrdered(p.ids[first:], p.pos0+first, p.seq, p.order[first:]); err != nil {
+	if err := d.b.decodeSpans(p.ids[first:], p.pos0+first, p.seq, p.span[first:], p.spanTypes); err != nil {
 		return nil, err
 	}
 
-	out := make([][]float64, p.nScores)
-	for i := range out {
-		e, err := d.b.embeddings(int32(i))
+	out := make([][]float64, 0, p.nScores)
+	for k, typ := range p.spanTypes {
+		if typ != spanOption {
+			continue
+		}
+		e, err := d.b.spanScore(int32(k + 1))
 		if err != nil {
 			return nil, err
 		}
 		if len(e) == 0 {
-			return nil, fmt.Errorf("decide: no decision score at output %d", i)
+			return nil, fmt.Errorf("decide: no decision score for span %d", k+1)
 		}
-		out[i] = []float64{float64(e[0])}
+		out = append(out, []float64{float64(e[0])})
+	}
+	if len(out) != p.nScores {
+		return nil, errLayout
 	}
 	return [][][]float64{out}, nil
 }
