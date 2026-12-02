@@ -6,26 +6,58 @@ import (
 	"strings"
 )
 
+const gptMessageMarker = "<|message|>"
+
+// findGPTToolCallDot locates the ".FUNC_NAME" prefix immediately preceding a
+// <|message|> marker within before[minIdx:]. Scanning backwards from the marker
+// avoids mistaking earlier sentence periods or decimal numbers in prose for a
+// tool call prefix.
+func findGPTToolCallDot(before string, minIdx int) (int, string) {
+	segment := before[minIdx:]
+	relDot := strings.LastIndex(segment, ".")
+	if relDot == -1 {
+		return -1, ""
+	}
+	afterDot := segment[relDot+1:]
+	name := afterDot
+	rest := ""
+	if ws := strings.IndexAny(afterDot, " \t\r\n"); ws != -1 {
+		name = afterDot[:ws]
+		rest = strings.TrimSpace(afterDot[ws:])
+	}
+	if name == "" {
+		return -1, ""
+	}
+	if rest != "" && !strings.HasPrefix(rest, "<|") {
+		return -1, ""
+	}
+	return minIdx + relDot, name
+}
+
 // stripGPTToolCallBlocks removes all .FUNC_NAME <|message|>{...} blocks from s.
 func stripGPTToolCallBlocks(s string) string {
-	for {
-		dotIdx := strings.Index(s, ".")
-		if dotIdx == -1 {
+	searchFrom := 0
+	for searchFrom < len(s) {
+		relMsg := strings.Index(s[searchFrom:], gptMessageMarker)
+		if relMsg == -1 {
 			break
 		}
+		msgIdx := searchFrom + relMsg
 
-		msgIdx := strings.Index(s[dotIdx:], "<|message|>")
-		if msgIdx == -1 {
-			break
+		dotIdx, name := findGPTToolCallDot(s[:msgIdx], searchFrom)
+		if dotIdx == -1 || name == "" {
+			searchFrom = msgIdx + len(gptMessageMarker)
+			continue
 		}
 
-		jsonStart := dotIdx + msgIdx + len("<|message|>")
+		jsonStart := msgIdx + len(gptMessageMarker)
 		jsonEnd := findJSONObjectEnd(s[jsonStart:])
 		if jsonEnd == -1 {
 			s = s[:dotIdx]
 			break
 		}
 		s = s[:dotIdx] + s[jsonStart+jsonEnd:]
+		searchFrom = dotIdx
 	}
 	return s
 }
@@ -37,26 +69,19 @@ func parseGPTToolCalls(content string) []ToolCall {
 
 	remaining := content
 	for {
-		dotIdx := strings.Index(remaining, ".")
-		if dotIdx == -1 {
-			break
-		}
-
-		remaining = remaining[dotIdx:]
-
-		msgIdx := strings.Index(remaining, "<|message|>")
+		msgIdx := strings.Index(remaining, gptMessageMarker)
 		if msgIdx == -1 {
 			break
 		}
 
-		// Extract function name (between . and space before <|message|>).
-		prefix := remaining[:msgIdx]
-		parts := strings.SplitN(prefix, " ", 2)
-		name := strings.TrimPrefix(parts[0], ".")
-
+		dotIdx, name := findGPTToolCallDot(remaining[:msgIdx], 0)
 		// Move past <|message|> to get the JSON.
-		jsonStart := msgIdx + len("<|message|>")
+		jsonStart := msgIdx + len(gptMessageMarker)
 		remaining = remaining[jsonStart:]
+
+		if dotIdx == -1 || name == "" {
+			continue
+		}
 
 		jsonEnd := findJSONObjectEnd(remaining)
 		var argsJSON string
@@ -88,15 +113,13 @@ func parseGPTToolCalls(content string) []ToolCall {
 			}
 		}
 
-		if name != "" {
-			calls = append(calls, ToolCall{
-				Type: "function",
-				Function: ToolFunction{
-					Name:      name,
-					Arguments: args,
-				},
-			})
-		}
+		calls = append(calls, ToolCall{
+			Type: "function",
+			Function: ToolFunction{
+				Name:      name,
+				Arguments: args,
+			},
+		})
 
 		if remaining == "" {
 			break
