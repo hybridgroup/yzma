@@ -23,6 +23,8 @@ const (
 
 // DecisionOrder marks the entries that a decision head (clef, vllm-decision2) reads.
 // A run of entries with the same value is one span, and spans must be separated by [DecisionOrderNone].
+//
+// Deprecated: llama.cpp b12921 replaces it with [PoolSpanType].
 type DecisionOrder int32
 
 const (
@@ -31,6 +33,18 @@ const (
 	DecisionOrderQuestionChoice DecisionOrder = 2
 	DecisionOrderQuestionScore  DecisionOrder = 3
 	DecisionOrderOption         DecisionOrder = 4
+)
+
+// PoolSpanType is the role of a pool span, read by a decision head (clef, vllm-decision2).
+// An option belongs to the last question before it.
+type PoolSpanType int32
+
+const (
+	PoolSpanTypeDefault                PoolSpanType = 0
+	PoolSpanTypeDecisionQuestionNoul   PoolSpanType = 1
+	PoolSpanTypeDecisionQuestionChoice PoolSpanType = 2
+	PoolSpanTypeDecisionQuestionScore  PoolSpanType = 3
+	PoolSpanTypeDecisionOption         PoolSpanType = 4
 )
 
 // mropeSections is GGML_MROPE_SECTIONS, the most positions llama.cpp reads for one entry.
@@ -48,6 +62,10 @@ var (
 	ErrBatchExtNoDecisionOrder = errors.New("llama_batch_ext_set_decision_order not found in library")
 	// ErrBatchExtNoDecisionGroup means the llama.cpp library does not export llama_batch_ext_set_decision_group.
 	ErrBatchExtNoDecisionGroup = errors.New("llama_batch_ext_set_decision_group not found in library")
+	// ErrBatchExtNoPoolSpan means the llama.cpp library does not export the pool span functions.
+	ErrBatchExtNoPoolSpan = errors.New("llama_batch_ext_set_pool_span not found in library")
+	// ErrBatchExtNoAttnScope means the llama.cpp library does not export llama_batch_ext_set_attn_scope.
+	ErrBatchExtNoAttnScope = errors.New("llama_batch_ext_set_attn_scope not found in library")
 
 	errInvalidBatchExt = errors.New("invalid extended batch")
 )
@@ -111,6 +129,20 @@ var (
 	// LLAMA_API bool llama_batch_ext_set_decision_group(struct llama_batch_ext * batch, int32_t idx, int32_t group);
 	batchExtSetDecisionGroupFunc ffi.Fun
 	hasBatchExtSetDecisionGroup  bool
+
+	// LLAMA_API bool llama_batch_ext_set_pool_span(struct llama_batch_ext * batch, int32_t idx, int32_t span);
+	batchExtSetPoolSpanFunc ffi.Fun
+
+	// LLAMA_API bool llama_batch_ext_set_pool_span_type(struct llama_batch_ext * batch, int32_t span, enum llama_pool_span_type type);
+	batchExtSetPoolSpanTypeFunc ffi.Fun
+
+	// LLAMA_API float * llama_get_embeddings_pool_span(struct llama_context * ctx, int32_t span);
+	getEmbeddingsPoolSpanFunc ffi.Fun
+	hasPoolSpan               bool
+
+	// LLAMA_API bool llama_batch_ext_set_attn_scope(struct llama_batch_ext * batch, int32_t idx, int32_t scope);
+	batchExtSetAttnScopeFunc ffi.Fun
+	hasBatchExtSetAttnScope  bool
 
 	// LLAMA_API int32_t llama_process(struct llama_context * ctx, enum llama_process_type type, struct llama_batch_ext * batch);
 	processFunc ffi.Fun
@@ -193,6 +225,28 @@ func loadBatchExtFuncs(lib loader.Lib) error {
 			break
 		}
 	}
+
+	hasPoolSpan = prepStaging(lib, &batchExtSetPoolSpanFunc, []string{
+		"llama_batch_ext_set_pool_span",
+		"_Z29llama_batch_ext_set_pool_spanP15llama_batch_extii",
+		"?llama_batch_ext_set_pool_span@@YA_NPEAUllama_batch_ext@@HH@Z",
+	}, &ffi.TypeUint8, &ffi.TypePointer, &ffi.TypeSint32, &ffi.TypeSint32) &&
+		prepStaging(lib, &batchExtSetPoolSpanTypeFunc, []string{
+			"llama_batch_ext_set_pool_span_type",
+			"_Z34llama_batch_ext_set_pool_span_typeP15llama_batch_exti20llama_pool_span_type",
+			"?llama_batch_ext_set_pool_span_type@@YA_NPEAUllama_batch_ext@@HW4llama_pool_span_type@@@Z",
+		}, &ffi.TypeUint8, &ffi.TypePointer, &ffi.TypeSint32, &ffi.TypeSint32) &&
+		prepStaging(lib, &getEmbeddingsPoolSpanFunc, []string{
+			"llama_get_embeddings_pool_span",
+			"_Z30llama_get_embeddings_pool_spanP13llama_contexti",
+			"?llama_get_embeddings_pool_span@@YAPEAMPEAUllama_context@@H@Z",
+		}, &ffi.TypePointer, &ffi.TypePointer, &ffi.TypeSint32)
+
+	hasBatchExtSetAttnScope = prepStaging(lib, &batchExtSetAttnScopeFunc, []string{
+		"llama_batch_ext_set_attn_scope",
+		"_Z30llama_batch_ext_set_attn_scopeP15llama_batch_extii",
+		"?llama_batch_ext_set_attn_scope@@YA_NPEAUllama_batch_ext@@HH@Z",
+	}, &ffi.TypeUint8, &ffi.TypePointer, &ffi.TypeSint32, &ffi.TypeSint32)
 
 	if processFunc, err = lib.Prep("llama_process", &ffi.TypeSint32, &ffi.TypePointer, &ffi.TypeSint32, &ffi.TypePointer); err != nil {
 		return loadError("llama_process", err)
@@ -383,6 +437,8 @@ func BatchExtSetPos(batch BatchExt, idx int32, pos ...Pos) error {
 
 // BatchExtSetDecisionOrder sets which part of a joint decision prompt the entry at idx belongs to.
 // It returns [ErrBatchExtNoDecisionOrder] when the library does not have the function.
+//
+// Deprecated: llama.cpp b12921 removes it, use [BatchExtSetPoolSpan] and [BatchExtSetPoolSpanType].
 func BatchExtSetDecisionOrder(batch BatchExt, idx int32, order DecisionOrder) error {
 	if batch == 0 {
 		return errInvalidBatchExt
@@ -398,6 +454,8 @@ func BatchExtSetDecisionOrder(batch BatchExt, idx int32, order DecisionOrder) er
 
 // BatchExtSetDecisionGroup packs questions after a shared state in one sequence, for contexts without memory only.
 // Group 0 is the shared state and group k > 0 is the k-th question. It returns [ErrBatchExtNoDecisionGroup] when the library does not have the function.
+//
+// Deprecated: llama.cpp b12921 renames it, use [BatchExtSetAttnScope].
 func BatchExtSetDecisionGroup(batch BatchExt, idx int32, group int32) error {
 	if batch == 0 {
 		return errInvalidBatchExt
@@ -409,6 +467,72 @@ func BatchExtSetDecisionGroup(batch BatchExt, idx int32, group int32) error {
 	batchExtSetDecisionGroupFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&batch), &idx, &group)
 
 	return setResult(result, "set decision group at index %d", idx)
+}
+
+// BatchExtSetPoolSpan sets the pool span of the entry at idx. Span 0 is the default and means no span.
+// A span is one run of entries in one sequence, and spans cannot overlap. A batch with spans must fit in one ubatch.
+// It returns [ErrBatchExtNoPoolSpan] when the library does not have the function.
+func BatchExtSetPoolSpan(batch BatchExt, idx int32, span int32) error {
+	if batch == 0 {
+		return errInvalidBatchExt
+	}
+	if !hasPoolSpan {
+		return ErrBatchExtNoPoolSpan
+	}
+	var result ffi.Arg
+	batchExtSetPoolSpanFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&batch), &idx, &span)
+
+	return setResult(result, "set pool span at index %d", idx)
+}
+
+// BatchExtSetPoolSpanType sets the type of a span, which is [PoolSpanTypeDefault] when not set.
+// It returns [ErrBatchExtNoPoolSpan] when the library does not have the function.
+func BatchExtSetPoolSpanType(batch BatchExt, span int32, typ PoolSpanType) error {
+	if batch == 0 {
+		return errInvalidBatchExt
+	}
+	if !hasPoolSpan {
+		return ErrBatchExtNoPoolSpan
+	}
+	var result ffi.Arg
+	batchExtSetPoolSpanTypeFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&batch), &span, &typ)
+
+	return setResult(result, "set type of pool span %d", span)
+}
+
+// BatchExtSetAttnScope packs entries after a shared prefix in one sequence, for contexts without memory only.
+// Scope 0 is seen by all, and the full attention layers hide scope k > 0 from the other scopes.
+// It returns [ErrBatchExtNoAttnScope] when the library does not have the function.
+func BatchExtSetAttnScope(batch BatchExt, idx int32, scope int32) error {
+	if batch == 0 {
+		return errInvalidBatchExt
+	}
+	if !hasBatchExtSetAttnScope {
+		return ErrBatchExtNoAttnScope
+	}
+	var result ffi.Arg
+	batchExtSetAttnScopeFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&batch), &idx, &scope)
+
+	return setResult(result, "set attention scope at index %d", idx)
+}
+
+// GetEmbeddingsPoolSpan returns n values of the result of a span of the last batch, or nil if it has none.
+// An option span of a decision head has 1 score, and other spans have the pooled embedding.
+// It returns [ErrBatchExtNoPoolSpan] when the library does not have the function.
+func GetEmbeddingsPoolSpan(ctx Context, span int32, n int32) ([]float32, error) {
+	if ctx == 0 {
+		return nil, errInvalidContext
+	}
+	if !hasPoolSpan {
+		return nil, ErrBatchExtNoPoolSpan
+	}
+	var result *float32
+	getEmbeddingsPoolSpanFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&ctx), &span)
+	if result == nil || n <= 0 {
+		return nil, nil
+	}
+
+	return unsafe.Slice(result, n), nil
 }
 
 // Process encodes or decodes the batch. The return values are the same as [Decode].
@@ -423,6 +547,19 @@ func Process(ctx Context, typ ProcessType, batch BatchExt) (int32, error) {
 	processFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&ctx), &typ, unsafe.Pointer(&batch))
 
 	return int32(result), nil
+}
+
+// prepStaging loads the first of names that the library has. The staging header has no C linkage,
+// so names also holds the C++ names.
+func prepStaging(lib loader.Lib, fn *ffi.Fun, names []string, ret *ffi.Type, args ...*ffi.Type) bool {
+	for _, name := range names {
+		f, err := lib.Prep(name, ret, args...)
+		if err == nil {
+			*fn = f
+			return true
+		}
+	}
+	return false
 }
 
 func newEmbd(data []float32, nEmbd int) (embd, error) {

@@ -268,6 +268,16 @@ func GetEmbeddingsSeq(ctx Context, seqID SeqId, n int32) ([]float32, error) {
 	return readFloats(ptr, int(n)), nil
 }
 
+// GetEmbeddingsPoolSpan returns n values of the result of a span of the last batch.
+// An option span of a decision head has 1 score, and other spans have the pooled embedding.
+// It returns [ErrNoPoolSpan] when the module does not have it.
+func GetEmbeddingsPoolSpan(ctx Context, span, n int32) ([]float32, error) {
+	if Loaded() && !has("_yzma_get_embeddings_pool_span") {
+		return nil, ErrNoPoolSpan
+	}
+	return floats("_yzma_get_embeddings_pool_span", n, int(ctx), int(span))
+}
+
 // GetEmbeddingsIth returns the embedding of one token in the last batch. An i
 // of -1 selects the last token that has an embedding. The n argument is the
 // number of values to read, which is ModelNEmbd of the model.

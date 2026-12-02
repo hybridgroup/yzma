@@ -41,6 +41,18 @@ func TestBatchExtInvalidHandles(t *testing.T) {
 	if err := BatchExtSetDecisionGroup(0, 0, 1); err == nil {
 		t.Fatal("BatchExtSetDecisionGroup accepted a zero batch")
 	}
+	if err := BatchExtSetPoolSpan(0, 0, 1); err == nil {
+		t.Fatal("BatchExtSetPoolSpan accepted a zero batch")
+	}
+	if err := BatchExtSetPoolSpanType(0, 1, PoolSpanTypeDecisionOption); err == nil {
+		t.Fatal("BatchExtSetPoolSpanType accepted a zero batch")
+	}
+	if err := BatchExtSetAttnScope(0, 0, 1); err == nil {
+		t.Fatal("BatchExtSetAttnScope accepted a zero batch")
+	}
+	if _, err := GetEmbeddingsPoolSpan(0, 1, 1); err == nil {
+		t.Fatal("GetEmbeddingsPoolSpan accepted a zero context")
+	}
 	if _, err := BatchExtAddToken(0, 0, 1); err == nil {
 		t.Fatal("BatchExtAddToken accepted a zero batch")
 	}
@@ -161,21 +173,7 @@ func TestBatchExtErrors(t *testing.T) {
 	if err := BatchExtAddSeq(batch, idx, 0); err != nil {
 		t.Fatalf("BatchExtAddSeq failed: %v", err)
 	}
-	if err := BatchExtSetDecisionOrder(batch, idx, DecisionOrderOption); err != nil {
-		t.Fatalf("BatchExtSetDecisionOrder failed: %v", err)
-	}
-	if err := BatchExtSetDecisionOrder(batch, 99, DecisionOrderOption); !errors.Is(err, ErrBatchExtRejected) {
-		t.Fatalf("out of range decision order index returned %v, want ErrBatchExtRejected", err)
-	}
-	if err := BatchExtSetDecisionGroup(batch, idx, 1); err != nil {
-		t.Fatalf("BatchExtSetDecisionGroup failed: %v", err)
-	}
-	if err := BatchExtSetDecisionGroup(batch, 99, 1); !errors.Is(err, ErrBatchExtRejected) {
-		t.Fatalf("out of range decision group index returned %v, want ErrBatchExtRejected", err)
-	}
-	if err := BatchExtSetDecisionGroup(batch, idx, -1); !errors.Is(err, ErrBatchExtRejected) {
-		t.Fatalf("negative decision group returned %v, want ErrBatchExtRejected", err)
-	}
+	testDecisionSetters(t, batch, idx)
 	if err := BatchExtSetOutputEmbd(batch, idx, true); err != nil {
 		t.Fatalf("BatchExtSetOutputEmbd failed: %v", err)
 	}
@@ -185,5 +183,67 @@ func TestBatchExtErrors(t *testing.T) {
 	}
 	if _, err := BatchExtAddToken(batch, 0, 1); !errors.Is(err, ErrBatchFull) {
 		t.Fatalf("third entry in a batch of 2 returned %v, want ErrBatchFull", err)
+	}
+}
+
+// testDecisionSetters checks the decision setters that the library has.
+// llama.cpp b12921 replaces the decision order and group with pool spans and attention scopes.
+func testDecisionSetters(t *testing.T, batch BatchExt, idx int32) {
+	t.Helper()
+
+	if err := BatchExtSetDecisionOrder(batch, idx, DecisionOrderOption); !errors.Is(err, ErrBatchExtNoDecisionOrder) {
+		if err != nil {
+			t.Fatalf("BatchExtSetDecisionOrder failed: %v", err)
+		}
+		if err := BatchExtSetDecisionOrder(batch, 99, DecisionOrderOption); !errors.Is(err, ErrBatchExtRejected) {
+			t.Fatalf("out of range decision order index returned %v, want ErrBatchExtRejected", err)
+		}
+		BatchExtSetDecisionOrder(batch, idx, DecisionOrderNone)
+	}
+	if err := BatchExtSetDecisionGroup(batch, idx, 1); !errors.Is(err, ErrBatchExtNoDecisionGroup) {
+		if err != nil {
+			t.Fatalf("BatchExtSetDecisionGroup failed: %v", err)
+		}
+		if err := BatchExtSetDecisionGroup(batch, 99, 1); !errors.Is(err, ErrBatchExtRejected) {
+			t.Fatalf("out of range decision group index returned %v, want ErrBatchExtRejected", err)
+		}
+		if err := BatchExtSetDecisionGroup(batch, idx, -1); !errors.Is(err, ErrBatchExtRejected) {
+			t.Fatalf("negative decision group returned %v, want ErrBatchExtRejected", err)
+		}
+		BatchExtSetDecisionGroup(batch, idx, 0)
+	}
+
+	if err := BatchExtSetPoolSpan(batch, idx, 1); !errors.Is(err, ErrBatchExtNoPoolSpan) {
+		if err != nil {
+			t.Fatalf("BatchExtSetPoolSpan failed: %v", err)
+		}
+		if err := BatchExtSetPoolSpan(batch, 99, 1); !errors.Is(err, ErrBatchExtRejected) {
+			t.Fatalf("out of range pool span index returned %v, want ErrBatchExtRejected", err)
+		}
+		if err := BatchExtSetPoolSpan(batch, idx, -1); !errors.Is(err, ErrBatchExtRejected) {
+			t.Fatalf("negative pool span returned %v, want ErrBatchExtRejected", err)
+		}
+		if err := BatchExtSetPoolSpanType(batch, 1, PoolSpanTypeDecisionOption); err != nil {
+			t.Fatalf("BatchExtSetPoolSpanType failed: %v", err)
+		}
+		if err := BatchExtSetPoolSpanType(batch, 0, PoolSpanTypeDecisionOption); !errors.Is(err, ErrBatchExtRejected) {
+			t.Fatalf("pool span 0 returned %v, want ErrBatchExtRejected", err)
+		}
+		if err := BatchExtSetPoolSpanType(batch, 1, PoolSpanType(99)); !errors.Is(err, ErrBatchExtRejected) {
+			t.Fatalf("unknown pool span type returned %v, want ErrBatchExtRejected", err)
+		}
+		BatchExtSetPoolSpan(batch, idx, 0)
+	}
+	if err := BatchExtSetAttnScope(batch, idx, 1); !errors.Is(err, ErrBatchExtNoAttnScope) {
+		if err != nil {
+			t.Fatalf("BatchExtSetAttnScope failed: %v", err)
+		}
+		if err := BatchExtSetAttnScope(batch, 99, 1); !errors.Is(err, ErrBatchExtRejected) {
+			t.Fatalf("out of range attention scope index returned %v, want ErrBatchExtRejected", err)
+		}
+		if err := BatchExtSetAttnScope(batch, idx, -1); !errors.Is(err, ErrBatchExtRejected) {
+			t.Fatalf("negative attention scope returned %v, want ErrBatchExtRejected", err)
+		}
+		BatchExtSetAttnScope(batch, idx, 0)
 	}
 }

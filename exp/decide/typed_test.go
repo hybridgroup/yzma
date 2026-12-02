@@ -336,28 +336,35 @@ func TestHeadPrompt(t *testing.T) {
 	spans := map[int32][]string{}
 	for i := 0; i < len(r.ids); {
 		j := i
-		for j < len(r.ids) && r.order[j] == r.order[i] {
+		for j < len(r.ids) && r.span[j] == r.span[i] {
 			j++
 		}
 		text := make([]byte, j-i)
 		for k := range text {
 			text[k] = byte(r.ids[i+k])
 		}
-		spans[r.order[i]] = append(spans[r.order[i]], string(text))
+		typ := spanNone
+		if r.span[i] != 0 {
+			typ = r.spanTypes[r.span[i]-1]
+		}
+		spans[typ] = append(spans[typ], string(text))
 		i = j
 	}
 
 	wantOptions := []string{`{"description":"<1> & 2","key":"a"}` + "\n</option>", `{"description":null,"key":"b"}` + "\n</option>"}
-	if !slices.Equal(spans[orderOption], wantOptions) {
-		t.Errorf("options %q", spans[orderOption])
+	if !slices.Equal(spans[spanOption], wantOptions) {
+		t.Errorf("options %q", spans[spanOption])
 	}
-	if len(spans[orderQuestionChoice]) != 1 || len(opts) != 1 || r.nScores != 2 {
-		t.Errorf("question %q, %d scores", spans[orderQuestionChoice], r.nScores)
+	if len(spans[spanQuestionChoice]) != 1 || len(opts) != 1 || r.nScores != 2 {
+		t.Errorf("question %q, %d scores", spans[spanQuestionChoice], r.nScores)
 	}
-	if want := "Context:\n{\"a\":\"x<y>&z\",\"b\":1}\n\nTask type: choice\nQuestion:\nWhich?\nOptions:\n<option>\n"; spans[orderNone][0] != want {
-		t.Errorf("head %q", spans[orderNone][0])
+	if !slices.Equal(r.spanTypes, []int32{spanOption, spanOption, spanQuestionChoice}) {
+		t.Errorf("span types %v", r.spanTypes)
 	}
-	if r.prefixLen != len(spans[orderNone][0]) {
+	if want := "Context:\n{\"a\":\"x<y>&z\",\"b\":1}\n\nTask type: choice\nQuestion:\nWhich?\nOptions:\n<option>\n"; spans[spanNone][0] != want {
+		t.Errorf("head %q", spans[spanNone][0])
+	}
+	if r.prefixLen != len(spans[spanNone][0]) {
 		t.Errorf("prefix %d", r.prefixLen)
 	}
 

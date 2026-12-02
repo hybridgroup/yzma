@@ -192,6 +192,7 @@ func ReleaseScratch() {
 		&tokenScratch, &textScratch, &pieceScratch, &embdScratch, &errScratch,
 		&posScratch, &nSeqScratch, &seqScratch, &logitScratch, &orderScratch,
 		&embdInScratch, &descScratch, &groupScratch, &applyScratch, &outScratch,
+		&spanScratch, &spanTypeScratch,
 	} {
 		s.release()
 	}

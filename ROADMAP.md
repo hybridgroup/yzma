@@ -128,6 +128,7 @@ section at the end.
 | `llama_get_ctx_other` | yes | no |
 | `llama_get_embeddings_ith` | yes | yes |
 | `llama_get_embeddings_layer_inp` | yes | no |
+| `llama_get_embeddings_pool_span` | yes | yes |
 | `llama_get_embeddings_seq` | yes | yes |
 | `llama_get_embeddings` | yes | yes |
 | `llama_get_logits_ith` | yes | yes |
@@ -208,12 +209,13 @@ These moved from the `src/llama-ext.h` staging header of `llama.cpp` into
 | `llama_batch_ext_clear` | yes | yes |
 | `llama_batch_ext_free` | yes | yes |
 | `llama_batch_ext_init` | yes | yes |
-| `llama_batch_ext_set_decision_group` | yes | yes |
-| `llama_batch_ext_set_decision_order` | yes | yes |
+| `llama_batch_ext_set_attn_scope` | yes | yes |
 | `llama_batch_ext_set_embd_state` | yes | yes |
 | `llama_batch_ext_set_embd_token` | yes | yes |
 | `llama_batch_ext_set_output_embd` | yes | yes |
 | `llama_batch_ext_set_output_logits` | yes | yes |
+| `llama_batch_ext_set_pool_span` | yes | yes |
+| `llama_batch_ext_set_pool_span_type` | yes | yes |
 | `llama_batch_ext_set_pos` | yes | yes |
 | `llama_batch_free` | yes | yes |
 | `llama_batch_get_one` | yes | yes |

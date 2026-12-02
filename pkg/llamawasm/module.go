@@ -19,7 +19,7 @@ import (
 // checks for it before each use.
 const (
 	abiVersionMin = 1  // 1 has the calls for text generation and embeddings
-	abiVersion    = 15 // 2 adds yzma_gpu_device, 3 the multimodal calls, 4 the
+	abiVersion    = 16 // 2 adds yzma_gpu_device, 3 the multimodal calls, 4 the
 	//                    bounds of the tokens of an image, 5 the rest of the
 	//                    vocabulary and of the samplers, 6 batches with
 	//                    positions and the calls for the memory of a sequence,
@@ -31,7 +31,8 @@ const (
 	//                    yzma_model_decision_label, 13 the abort flag and
 	//                    the rest of the image and audio calls of mtmd,
 	//                    14 embeddings in an extended batch, 15 decision
-	//                    groups, SamplerApply, and a few accessors
+	//                    groups, SamplerApply, and a few accessors,
+	//                    16 pool spans and attention scopes
 )
 
 // Error codes that the shim returns. These match the values in
@@ -718,4 +719,7 @@ var (
 	groupScratch  scratch
 	applyScratch  scratch
 	outScratch    scratch
+
+	spanScratch     scratch
+	spanTypeScratch scratch
 )

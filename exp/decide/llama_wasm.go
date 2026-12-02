@@ -151,9 +151,9 @@ func (b *backend) decode(bt *batch) error {
 	return nil
 }
 
-// decodeOrdered decodes ids at positions pos0 onward in seq with the
-// decision order of each token, and asks for the output of every token.
-func (b *backend) decodeOrdered(ids []token, pos0 int, seq seqID, order []int32) error {
+// decodeSpans decodes ids at positions pos0 onward in seq with the pool span
+// of each token and the type of each span, and asks for the output of every token.
+func (b *backend) decodeSpans(ids []token, pos0 int, seq seqID, span, spanTypes []int32) error {
 	bt, err := llama.BatchExtInit(b.ctx)
 	if err != nil {
 		return fmt.Errorf("decide: %w", err)
@@ -171,7 +171,14 @@ func (b *backend) decodeOrdered(ids []token, pos0 int, seq seqID, order []int32)
 		if err := llama.BatchExtSetOutputEmbd(bt, idx, true); err != nil {
 			return err
 		}
-		if err := llama.BatchExtSetDecisionOrder(bt, idx, llama.DecisionOrder(order[i])); err != nil {
+		if span[i] != 0 {
+			if err := llama.BatchExtSetPoolSpan(bt, idx, span[i]); err != nil {
+				return fmt.Errorf("decide: %w", err)
+			}
+		}
+	}
+	for k, typ := range spanTypes {
+		if err := llama.BatchExtSetPoolSpanType(bt, int32(k+1), llama.PoolSpanType(typ)); err != nil {
 			return fmt.Errorf("decide: %w", err)
 		}
 	}
@@ -187,7 +194,7 @@ func (b *backend) decodeOrdered(ids []token, pos0 int, seq seqID, order []int32)
 }
 
 // decodeGrouped decodes ids at positions 0 onward in sequence 0 with the
-// decision group of each token, and asks for the logits at slots.
+// attention scope of each token, and asks for the logits at slots.
 func (b *backend) decodeGrouped(ids []token, group []int32, slots []int) error {
 	bt, err := llama.BatchExtInit(b.ctx)
 	if err != nil {
@@ -204,7 +211,7 @@ func (b *backend) decodeGrouped(ids []token, group []int32, slots []int) error {
 			return err
 		}
 		if group[i] != 0 {
-			if err := llama.BatchExtSetDecisionGroup(bt, idx, group[i]); err != nil {
+			if err := llama.BatchExtSetAttnScope(bt, idx, group[i]); err != nil {
 				return fmt.Errorf("decide: %w", err)
 			}
 		}
@@ -225,8 +232,8 @@ func (b *backend) decodeGrouped(ids []token, group []int32, slots []int) error {
 	return nil
 }
 
-// hasDecisionGroup reports whether the module can pack questions with decision groups.
-func (b *backend) hasDecisionGroup() bool {
+// hasAttnScope reports whether the module can pack questions with attention scopes.
+func (b *backend) hasAttnScope() bool {
 	bt, err := llama.BatchExtInit(b.ctx)
 	if err != nil {
 		return false
@@ -237,7 +244,12 @@ func (b *backend) hasDecisionGroup() bool {
 	if err != nil {
 		return false
 	}
-	return llama.BatchExtSetDecisionGroup(bt, idx, 1) == nil
+	return llama.BatchExtSetAttnScope(bt, idx, 1) == nil
+}
+
+// spanScore returns the score of an option span of the last batch.
+func (b *backend) spanScore(span int32) ([]float32, error) {
+	return llama.GetEmbeddingsPoolSpan(b.ctx, span, 1)
 }
 
 // logits returns the output logits at batch index i.
