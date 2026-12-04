@@ -459,7 +459,7 @@ Note that these functions are considered by `llama.cpp` to be experimental, and 
 The `pkg/llamawasm` package drives a WebAssembly build of `llama.cpp`. It does
 not use the C API directly. A C shim in the
 [llama-cpp-builder](https://github.com/hybridgroup/llama-cpp-builder) repository
-exposes a small, versioned set of calls, currently ABI 15. So a `llama.cpp`
+exposes a small, versioned set of calls, currently ABI 16. So a `llama.cpp`
 function only reaches the browser after the shim exports it.
 
 The WebAssembly column of each table above shows the state of the wrapper.
@@ -470,8 +470,8 @@ The WebAssembly column of each table above shows the state of the wrapper.
 | partial | The WebAssembly build has it with fewer options. See the notes. |
 | no | The shim does not export it. |
 
-228 functions reach WebAssembly, 220 complete and 8 partial, all of them among
-the 304 that have a host wrapper. That is enough for text generation,
+230 functions reach WebAssembly, 222 complete and 8 partial, all of them among
+the 338 that have a host wrapper. That is enough for text generation,
 embeddings, images, audio input, the parts of a multimodal prompt, chat
 templates, tool calling with a grammar, every host sampler, batches with more
 than one sequence, extended batches with decision heads, context shifting when
