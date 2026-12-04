@@ -408,7 +408,7 @@ func TestDefaultResolverROCmTaggedRelease(t *testing.T) {
 	}
 }
 
-// llama.cpp changed the OpenVINO version in its asset names at builds b11024 and b11374.
+// llama.cpp changed the OpenVINO version in its asset names at builds b11024, b11374, and b12948.
 func TestDefaultResolverOpenVINONaming(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -428,6 +428,14 @@ func TestDefaultResolverOpenVINONaming(t *testing.T) {
 		{"windows before 2026.4.1", Windows, "b11372", "llama-b11372-bin-win-openvino-2026.4-x64.zip"},
 		{"windows at 2026.4.1", Windows, "b11374", "llama-b11374-bin-win-openvino-2026.4.1-x64.zip"},
 		{"windows after 2026.4.1", Windows, "b11429", "llama-b11429-bin-win-openvino-2026.4.1-x64.zip"},
+		{"linux before 2026.5", Linux, "b12947", "llama-b12947-bin-ubuntu-openvino-2026.4.1-x64.tar.gz"},
+		{"linux at 2026.5", Linux, "b12948", "llama-b12948-bin-ubuntu-openvino-2026.5-x64.tar.gz"},
+		{"linux after 2026.5", Linux, "b12949", "llama-b12949-bin-ubuntu-openvino-2026.5-x64.tar.gz"},
+		{"linux b12972", Linux, "b12972", "llama-b12972-bin-ubuntu-openvino-2026.5-x64.tar.gz"},
+		{"windows before 2026.5", Windows, "b12947", "llama-b12947-bin-win-openvino-2026.4.1-x64.zip"},
+		{"windows at 2026.5", Windows, "b12948", "llama-b12948-bin-win-openvino-2026.5-x64.zip"},
+		{"windows after 2026.5", Windows, "b12949", "llama-b12949-bin-win-openvino-2026.5-x64.zip"},
+		{"windows b12972", Windows, "b12972", "llama-b12972-bin-win-openvino-2026.5-x64.zip"},
 	}
 
 	for _, tt := range tests {
@@ -461,6 +469,12 @@ func TestDefaultResolverOpenVINOTaggedRelease(t *testing.T) {
 		{"linux before 2026.4.1", Linux, "b11372", "llama-b11372-bin-ubuntu-openvino-2026.4-x64.tar.gz"},
 		{"linux at 2026.4.1", Linux, "b11429", "llama-b11429-bin-ubuntu-openvino-2026.4.1-x64.tar.gz"},
 		{"windows at 2026.4.1", Windows, "b11429", "llama-b11429-bin-win-openvino-2026.4.1-x64.zip"},
+		{"linux before 2026.5", Linux, "b12947", "llama-b12947-bin-ubuntu-openvino-2026.4.1-x64.tar.gz"},
+		{"windows before 2026.5", Windows, "b12947", "llama-b12947-bin-win-openvino-2026.4.1-x64.zip"},
+		{"linux at 2026.5", Linux, "b12948", "llama-b12948-bin-ubuntu-openvino-2026.5-x64.tar.gz"},
+		{"windows at 2026.5", Windows, "b12948", "llama-b12948-bin-win-openvino-2026.5-x64.zip"},
+		{"linux b12972", Linux, "b12972", "llama-b12972-bin-ubuntu-openvino-2026.5-x64.tar.gz"},
+		{"windows b12972", Windows, "b12972", "llama-b12972-bin-win-openvino-2026.5-x64.zip"},
 	}
 
 	for _, tt := range tests {
