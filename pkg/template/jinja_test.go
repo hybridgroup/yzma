@@ -382,3 +382,62 @@ func TestGemma3Template_SystemMessageMergedIntoFirstUserTurn(t *testing.T) {
 		t.Error("User content appears before system instruction within the user turn")
 	}
 }
+
+func TestApplyWithOptionsBOSTokenAndEOSToken(t *testing.T) {
+	tmpl := `{{- bos_token }}{% for m in messages %}{{ '<|im_start|>' + m['role'] + '\n' + m['content'] }}{% if m['role'] == 'assistant' %}{{- eos_token }}{% endif %}{{ '<|im_end|>\n' }}{% endfor %}{% if add_generation_prompt %}{{ '<|im_start|>assistant\n' }}{% endif %}`
+
+	msgs := []message.Message{
+		message.Chat{Role: "user", Content: "Hi"},
+		message.Chat{Role: "assistant", Content: "Hello"},
+	}
+
+	opts := DefaultOptions()
+	opts.BOSToken = "<s>"
+	opts.EOSToken = "</s>"
+
+	got, err := ApplyWithOptions(tmpl, msgs, true, opts)
+	if err != nil {
+		t.Fatalf("ApplyWithOptions failed: %v", err)
+	}
+	if !strings.HasPrefix(got, "<s><|im_start|>user\n") {
+		t.Errorf("expected BOS prefix, got: %q", got)
+	}
+	if !strings.Contains(got, "Hello</s><|im_end|>") {
+		t.Errorf("expected EOS token after assistant content, got: %q", got)
+	}
+
+	plain, err := Apply(tmpl, msgs, true)
+	if err != nil {
+		t.Fatalf("Apply failed: %v", err)
+	}
+	if strings.HasPrefix(plain, "<s>") {
+		t.Errorf("expected no BOS token by default, got: %q", plain)
+	}
+	if strings.Contains(plain, "</s>") {
+		t.Errorf("expected no EOS token by default, got: %q", plain)
+	}
+
+	chatml, ok := BuiltinTemplate("chatml")
+	if !ok {
+		t.Fatal("missing chatml builtin template")
+	}
+	chatmlBOS, err := ApplyWithOptions(chatml, msgs, true, opts)
+	if err != nil {
+		t.Fatalf("ApplyWithOptions chatml failed: %v", err)
+	}
+	bosIdx := strings.Index(chatmlBOS, "<s>")
+	userIdx := strings.Index(chatmlBOS, "<|im_start|>user")
+	if bosIdx < 0 || bosIdx > userIdx {
+		t.Errorf("expected chatml BOS before first user turn, got: %q", chatmlBOS)
+	}
+
+	// Empty BOSToken stays defined as "" so default() does not inject a second BOS.
+	defTmpl := `{{- bos_token | default("<s>") }}{{ messages[0]['content'] }}{{- eos_token ~ "" }}`
+	defGot, err := ApplyWithOptions(defTmpl, msgs[:1], false, DefaultOptions())
+	if err != nil {
+		t.Fatalf("ApplyWithOptions default template failed: %v", err)
+	}
+	if defGot != "Hi" {
+		t.Errorf("got %q, want %q", defGot, "Hi")
+	}
+}
