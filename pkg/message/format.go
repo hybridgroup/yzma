@@ -47,6 +47,10 @@ const (
 	// FormatLFM expects LFM2 Python style calls between special tokens:
 	//   <|tool_call_start|>[funcname(key="value")]<|tool_call_end|>
 	FormatLFM
+
+	// FormatOlala expects Olala tool calls in its tools channel:
+	//   <toolcalls><call id="call_0"><name>funcname</name><arguments>{...}</arguments></call></toolcalls>
+	FormatOlala
 )
 
 // DetectFormat inspects a tool-call content block and returns the Format that
@@ -59,6 +63,8 @@ func DetectFormat(content string) Format {
 		return FormatStandard
 	case strings.HasPrefix(content, "<function="):
 		return FormatQwen
+	case strings.Contains(content, olalaToolCalls):
+		return FormatOlala
 	case strings.Contains(content, "<arg_key>"):
 		return FormatGLM
 	case strings.Contains(content, "[TOOL_CALLS]"):
@@ -94,6 +100,8 @@ func DetectFormatFromPath(path string) Format {
 		return FormatPhi
 	case strings.Contains(lower, "lfm"):
 		return FormatLFM
+	case strings.Contains(lower, "olala"):
+		return FormatOlala
 	default:
 		return FormatAuto
 	}

@@ -22,6 +22,9 @@ func ParseToolCalls(response string) []ToolCall {
 	if strings.Contains(response, lfmToolCallStart) {
 		return parseLFMToolCalls(response)
 	}
+	if strings.Contains(response, olalaToolCalls) || strings.Contains(response, olalaToolsChannel) {
+		return parseOlalaToolCalls(response)
+	}
 	if calls := parseStandardToolCalls(response); len(calls) > 0 {
 		// Some Qwen fine-tunes wrap only the first function call in <tool_call>
 		// tags while emitting subsequent calls as bare <function=…> blocks
@@ -78,6 +81,8 @@ func parseToolCalls(content string) []ToolCall {
 		return parseGPTToolCalls(content)
 	case FormatLFM:
 		return parseLFMToolCalls(content)
+	case FormatOlala:
+		return parseOlalaToolCalls(content)
 	default:
 		return nil
 	}
@@ -443,6 +448,7 @@ func TextAfterToolCalls(s string) string {
 		"</toolcall>",   // normalised Standard (no underscore)
 		"[/TOOL_CALLS]", // Mistral closing bracket (non-standard)
 		lfmToolCallEnd,  // LFM2
+		olalaToolCallsEnd,
 	}
 
 	lastEnd := -1
@@ -499,6 +505,9 @@ func StripMarkup(s string) string {
 	// Remove Gemma 4 pipe-delimited <|channel>thought…<channel|> reasoning blocks.
 	// These are used by some fine-tunes in place of <think> for internal reasoning.
 	s = stripChannelThoughtBlocks(s)
+
+	// Keep only the final channel of an Olala turn.
+	s = stripOlalaChannels(s)
 
 	// Remove <toolresponse>…</toolresponse>, <toolresult>…</toolresult>, and
 	// <toolcode>…</toolcode> blocks. Some Gemma 4 fine-tunes use these as
