@@ -35,6 +35,13 @@ type Options struct {
 	// Tools are the tool definitions offered to the model. When empty the tools
 	// variable stays undefined, so a template takes its plain path.
 	Tools []message.ToolDefinition
+
+	// BOSToken sets the bos_token template variable.
+	// Leave empty when the vocabulary already adds a BOS token.
+	BOSToken string
+
+	// EOSToken sets the eos_token template variable.
+	EOSToken string
 }
 
 // DefaultOptions returns Options with all fields set to their defaults.
@@ -74,6 +81,8 @@ func ApplyWithOptions(tmpl string, messages []message.Message, addAssistantPromp
 		"messages":              msgs,
 		"add_generation_prompt": addAssistantPrompt,
 		"enable_thinking":       opts.EnableThinking,
+		"bos_token":             opts.BOSToken,
+		"eos_token":             opts.EOSToken,
 	}
 
 	if len(opts.Tools) > 0 {
