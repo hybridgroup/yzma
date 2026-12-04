@@ -39,6 +39,8 @@ func StopMarkersFor(eot []string, format Format) []string {
 			// ChatML role tokens and the tool response token. The model is simulating the next turn.
 			"<|im_start|>", "<|im_end|>", "<|tool_response_start|>",
 		)
+	case FormatOlala:
+		markers = append(markers, "<|im_start|>", "<|im_end|>")
 	case FormatPhi:
 		markers = append(markers,
 			// Phi-3/4 EOT token. Added explicitly because VocabEOT may return -1
