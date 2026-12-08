@@ -75,6 +75,36 @@ func TestParseOlalaToolCalls_Truncated(t *testing.T) {
 	}
 }
 
+func TestParseOlalaToolCalls_MultipleBlocks(t *testing.T) {
+	response := `<|channel_end|><|channel_start|>tools<|content|>` +
+		`<toolcalls><call id="call_0"><name>speak</name><arguments>{"text": "hi"}</arguments></call></toolcalls>` +
+		`<toolcalls><call id="call_1"><name>look</name><arguments>{"where": "left"}</arguments></call></toolcalls>` +
+		`<|channel_end|>`
+
+	calls := ParseToolCalls(response)
+
+	if len(calls) != 2 {
+		t.Fatalf("expected 2 calls, got %d (%+v)", len(calls), calls)
+	}
+	if calls[0].Function.Name != "speak" || calls[0].Function.Arguments["text"] != "hi" {
+		t.Errorf("first call: got %+v", calls[0])
+	}
+	if calls[1].Function.Name != "look" || calls[1].Function.Arguments["where"] != "left" {
+		t.Errorf("second call: got %+v", calls[1])
+	}
+}
+
+func TestParseOlalaToolCalls_ChannelWithoutContentBeforeTools(t *testing.T) {
+	response := `<|channel_start|>analysis<|channel_end|>` +
+		`<|channel_start|>tools<|content|><toolcalls><call id="call_0"><name>look</name><arguments>{"where": "left"}</arguments></call></toolcalls><|channel_end|>`
+
+	calls := ParseToolCalls(response)
+
+	if len(calls) != 1 || calls[0].Function.Name != "look" || calls[0].Function.Arguments["where"] != "left" {
+		t.Fatalf("got %+v", calls)
+	}
+}
+
 func TestStripMarkup_Olala(t *testing.T) {
 	tests := []struct {
 		name string
@@ -106,6 +136,31 @@ func TestStripMarkup_Olala(t *testing.T) {
 			name: "unclosed answer",
 			in:   "x<|channel_end|><|channel_start|>final<|content|>Partial ans",
 			want: "Partial ans",
+		},
+		{
+			name: "channel without content before final",
+			in:   "<|channel_start|>analysis<|channel_end|><|channel_start|>final<|content|>Hello<|channel_end|>",
+			want: "Hello",
+		},
+		{
+			name: "bare toolcalls stripped",
+			in:   `Checking now. <toolcalls><call id="call_0"><name>look</name><arguments>{"where": "left"}</arguments></call></toolcalls>`,
+			want: "Checking now.",
+		},
+		{
+			name: "truncated bare toolcalls stripped",
+			in:   `Checking now. <toolcalls><call id="call_0"><name>look</name><arguments>{"where": "left"`,
+			want: "Checking now.",
+		},
+		{
+			name: "multiple bare toolcalls stripped",
+			in:   `<toolcalls><call id="0"><name>a</name><arguments>{}</arguments></call></toolcalls>Done.<toolcalls><call id="1"><name>b</name><arguments>{}</arguments></call></toolcalls>`,
+			want: "Done.",
+		},
+		{
+			name: "toolcalls quoted in final channel preserved",
+			in:   `<|channel_end|><|channel_start|>final<|content|>Call it like <toolcalls><call id="x"><name>f</name><arguments>{}</arguments></call></toolcalls><|channel_end|>`,
+			want: `Call it like <toolcalls><call id="x"><name>f</name><arguments>{}</arguments></call></toolcalls>`,
 		},
 	}
 	for _, tt := range tests {
