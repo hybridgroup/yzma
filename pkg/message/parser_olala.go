@@ -40,23 +40,27 @@ func olalaSegments(s string) []olalaSegment {
 		if !ok {
 			return segs
 		}
+		block, after, closed := strings.Cut(rest, olalaChannelEnd)
 		seg := olalaSegment{channel: true}
-		if name, body, ok := strings.Cut(rest, olalaContent); ok {
+		if name, body, hasContent := strings.Cut(block, olalaContent); hasContent {
 			seg.name = name
-			rest = body
+			seg.text = body
+		} else {
+			seg.text = block
 		}
-		seg.text, s, ok = strings.Cut(rest, olalaChannelEnd)
 		segs = append(segs, seg)
-		if !ok {
+		if !closed {
 			return segs
 		}
+		s = after
 	}
 }
 
 // stripOlalaChannels keeps the text of the final channel and drops the analysis and tools channels.
+// Without channel markers it strips bare <toolcalls> blocks.
 func stripOlalaChannels(s string) string {
 	if !strings.Contains(s, olalaChannelStart) && !strings.Contains(s, olalaChannelEnd) {
-		return s
+		return stripOlalaToolCallBlocks(s)
 	}
 	var b strings.Builder
 	for _, seg := range olalaSegments(s) {
@@ -65,6 +69,20 @@ func stripOlalaChannels(s string) string {
 		}
 	}
 	return b.String()
+}
+
+func stripOlalaToolCallBlocks(s string) string {
+	for {
+		start := strings.Index(s, olalaToolCalls)
+		if start == -1 {
+			return s
+		}
+		end := strings.Index(s[start:], olalaToolCallsEnd)
+		if end == -1 {
+			return s[:start]
+		}
+		s = s[:start] + s[start+end+len(olalaToolCallsEnd):]
+	}
 }
 
 // parseOlalaToolCalls parses the calls of the Olala tools channel.
@@ -82,14 +100,24 @@ func parseOlalaToolCalls(response string) []ToolCall {
 	return parseOlalaCalls(response)
 }
 
-// parseOlalaCalls parses the <call> elements of a <toolcalls> block.
+// parseOlalaCalls parses the <call> elements of all <toolcalls> blocks.
 func parseOlalaCalls(s string) []ToolCall {
-	_, s, ok := strings.Cut(s, olalaToolCalls)
-	if !ok {
-		return nil
+	var calls []ToolCall
+	for {
+		_, rest, ok := strings.Cut(s, olalaToolCalls)
+		if !ok {
+			return calls
+		}
+		block, afterBlock, hasEnd := strings.Cut(rest, olalaToolCallsEnd)
+		calls = append(calls, parseOlalaCallBlock(block)...)
+		if !hasEnd {
+			return calls
+		}
+		s = afterBlock
 	}
-	s, _, _ = strings.Cut(s, olalaToolCallsEnd)
+}
 
+func parseOlalaCallBlock(s string) []ToolCall {
 	var calls []ToolCall
 	for {
 		_, rest, ok := strings.Cut(s, "<call")
