@@ -173,31 +173,31 @@ func stripGemmaCallBlocks(s string) string {
 	return s
 }
 
+// isGemmaQuoteBoundary reports whether b can immediately precede a JSON
+// double-quoted key or value inside a Gemma call argument block. Requiring a
+// boundary keeps bare values like 5" from being misread as opening a JSON string.
+func isGemmaQuoteBoundary(b byte) bool {
+	switch b {
+	case '{', '[', ',', ':', ' ', '\t', '\n', '\r':
+		return true
+	}
+	return false
+}
+
 // findGemmaBraceEnd finds the closing brace that matches the opening brace at
 // position 0, accounting for nested braces. Returns the index of the closing
 // brace, or -1 if not found. Braces inside quoted strings are ignored so that
 // content like `board[move-1] != 0 {` doesn't break the match.
 //
-// Two quoting modes are supported:
-//   - Gemma4 quote tokens (<|"|> or <">): paired as open/close delimiters;
-//     everything between them (including standard " and braces) is skipped.
-//   - Standard JSON " quotes: used only when no Gemma quote tokens are present
-//     in the input, since they contain a literal " that would confuse
-//     JSON-style string scanning.
+// Two quoting modes are supported, including mixed within the same response:
+//   - Gemma quote tokens (<|"|>, <">, or <|>): checked first and paired as
+//     open/close delimiters; everything between them (including standard " and
+//     braces) is skipped.
+//   - Standard JSON " quotes: handled when encountered outside a Gemma quote
+//     span at a key/value boundary.
 func findGemmaBraceEnd(s string) int {
 	if len(s) == 0 || s[0] != '{' {
 		return -1
-	}
-
-	// When any Gemma quote token is present, use Gemma-style quoting.
-	// Standard " characters inside Gemma-delimited values must NOT be
-	// treated as JSON string boundaries.
-	useJSONQuotes := true
-	for _, tok := range gemmaQuoteTokens {
-		if strings.Contains(s, tok) {
-			useJSONQuotes = false
-			break
-		}
 	}
 
 	depth := 0
@@ -223,9 +223,9 @@ func findGemmaBraceEnd(s string) int {
 			continue
 		}
 
-		// Skip standard JSON quoted strings only when the model is using
-		// pure JSON format (no Gemma quote tokens anywhere in the tool call).
-		if useJSONQuotes && s[i] == '"' {
+		// Skip standard JSON quoted strings when encountered at a key/value
+		// boundary outside a Gemma quote span.
+		if s[i] == '"' && i > 0 && isGemmaQuoteBoundary(s[i-1]) {
 			i++
 			for i < len(s) {
 				if s[i] == '\\' {
@@ -272,14 +272,15 @@ func findClosingGemmaQuote(s, token string) int {
 		pos := searchFrom + idx
 		afterQuote := pos + len(token)
 
-		if afterQuote >= len(s) {
+		trimmed := strings.TrimLeft(s[afterQuote:], " \t\r\n")
+		if len(trimmed) == 0 {
 			return pos
 		}
 
-		// Closing token if followed by a structural character.
+		// Closing token if followed (ignoring whitespace) by a structural character.
 		// Accept double-quote as a valid transition character since the
 		// model may mix Gemma format with standard JSON mid-output.
-		switch s[afterQuote] {
+		switch trimmed[0] {
 		case ',', '}', ']', '"':
 			return pos
 		}
@@ -287,7 +288,7 @@ func findClosingGemmaQuote(s, token string) int {
 		// Also accept when followed by a bare word+colon: Gemma sometimes omits
 		// the comma separator between arguments, e.g.
 		//   command:<|"|>slowlook<|"|>angle:135
-		if gemmaKeyStartRE.MatchString(s[afterQuote:]) {
+		if gemmaKeyStartRE.MatchString(trimmed) {
 			return pos
 		}
 
@@ -309,8 +310,12 @@ func findClosingStandardQuote(s string) int {
 
 		pos := searchFrom + idx
 
-		// Skip escaped quotes.
-		if pos > 0 && s[pos-1] == '\\' {
+		// Skip escaped quotes (an odd number of immediately preceding backslashes).
+		backslashes := 0
+		for j := pos - 1; j >= 0 && s[j] == '\\'; j-- {
+			backslashes++
+		}
+		if backslashes%2 == 1 {
 			searchFrom = pos + 1
 			continue
 		}
@@ -343,7 +348,7 @@ func parseGemmaArgs(raw string) map[string]string {
 			break
 		}
 
-		key := strings.TrimLeft(remaining[:colonIdx], ", \t\n")
+		key := strings.TrimLeft(remaining[:colonIdx], ", \t\r\n")
 		key = strings.Trim(key, "\"")
 		remaining = remaining[colonIdx+1:]
 

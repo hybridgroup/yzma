@@ -302,6 +302,33 @@ func TestTextAfterToolCalls_Qwen(t *testing.T) {
 	}
 }
 
+func TestTextAfterToolCalls_GemmaQuotedBraces(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{
+			name:  "gemma_pipe_quote_unbalanced_brace",
+			input: `Thinking... call:write{text:<|"|>close } brace<|"|>}Hello there!`,
+			want:  "Hello there!",
+		},
+		{
+			name:  "json_quote_unbalanced_brace",
+			input: `Thinking... call:write{text:"close } brace"}Hello there!`,
+			want:  "Hello there!",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := TextAfterToolCalls(tc.input); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestParseToolCalls_NegativeNumbers(t *testing.T) {
 	response := `<tool_call>
 {"name": "subtract", "arguments": {"a": -10, "b": -5.5}}
