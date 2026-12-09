@@ -108,6 +108,26 @@ func TestStripMarkup_GLM_OnlyToolCall(t *testing.T) {
 	}
 }
 
+func TestStripMarkup_GLM_MultilineArgValue(t *testing.T) {
+	s := "Before.\n" +
+		"write_file<arg_key>path</arg_key><arg_value>main.go</arg_value>" +
+		"<arg_key>content</arg_key><arg_value>package main\n\nfunc main() {}</arg_value>\n" +
+		"After."
+	got := StripMarkup(s)
+	want := "Before.\nAfter."
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestStripMarkup_GLM_UnclosedMultilineArgValue(t *testing.T) {
+	s := "Before.\nwrite_file<arg_key>content</arg_key><arg_value>partial line 1\npartial line 2"
+	got := StripMarkup(s)
+	if got != "Before." {
+		t.Errorf("got %q, want %q", got, "Before.")
+	}
+}
+
 // ---- StripMarkup: Mistral format ([TOOL_CALLS]) ----
 
 func TestStripMarkup_Mistral_Single(t *testing.T) {
