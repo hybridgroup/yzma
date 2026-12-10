@@ -480,8 +480,8 @@ func TestParseGemmaToolCalls_WhitespaceBeforeClosingBraceTwoCalls(t *testing.T) 
 	if len(calls) != 2 {
 		t.Fatalf("expected 2 calls, got %d: %+v", len(calls), calls)
 	}
-	if calls[0].Function.Name != "a" {
-		t.Errorf("call[0].Name: got %q, want %q", calls[0].Function.Name, "a")
+	if calls[0].Function.Name != "a" || calls[0].Function.Arguments["x"] != "v" {
+		t.Errorf("call[0]: got %+v, want a(x=%q)", calls[0], "v")
 	}
 	if calls[1].Function.Name != "b" || calls[1].Function.Arguments["y"] != "w" {
 		t.Errorf("call[1]: got %+v, want b(y=%q)", calls[1], "w")
@@ -619,4 +619,199 @@ func TestParseGemmaToolCalls_QuotedBraceInsideUnquotedValue(t *testing.T) {
 	if got := TextAfterToolCalls(input); got != "Tail" {
 		t.Errorf("TextAfterToolCalls: got %q, want %q", got, "Tail")
 	}
+}
+
+func TestParseGemmaToolCalls_WhitespaceAfterClosingQuote(t *testing.T) {
+	tests := []struct {
+		name      string
+		input     string
+		wantName  string
+		wantArgs  map[string]string
+		wantAfter string
+	}{
+		{
+			name:     "space_before_comma_between_quoted_args",
+			input:    `call:f{a:<|"|>x<|"|> , b:<|"|>y<|"|>}`,
+			wantName: "f",
+			wantArgs: map[string]string{"a": "x", "b": "y"},
+		},
+		{
+			name:     "multiline_pretty_printed_without_commas",
+			input:    "call:f{\n  a:<|\"|>x<|\"|>\n  b:<|\"|>y<|\"|>\n}",
+			wantName: "f",
+			wantArgs: map[string]string{"a": "x", "b": "y"},
+		},
+		{
+			name:      "multiline_pretty_printed_with_commas_and_tail",
+			input:     "call:f{\n  a:<|\"|>x<|\"|>,\n  b:<|\"|>y<|\"|>\n}Tail",
+			wantName:  "f",
+			wantArgs:  map[string]string{"a": "x", "b": "y"},
+			wantAfter: "Tail",
+		},
+		{
+			name:     "space_before_comma_and_bare_next_value",
+			input:    `call:f{a:<|"|>x<|"|> , angle: 90}`,
+			wantName: "f",
+			wantArgs: map[string]string{"a": "x", "angle": "90"},
+		},
+		{
+			name:     "space_before_comma_bare_then_quoted_value",
+			input:    `call:f{a:<|"|>x<|"|> , angle: 90, b:<|"|>y<|"|>}`,
+			wantName: "f",
+			wantArgs: map[string]string{"a": "x", "angle": "90", "b": "y"},
+		},
+		{
+			name:     "space_before_comma_and_json_quoted_next_value",
+			input:    `call:f{a:<|"|>x<|"|> , b:"y"}`,
+			wantName: "f",
+			wantArgs: map[string]string{"a": "x", "b": "y"},
+		},
+		{
+			name:     "space_before_comma_and_nested_object",
+			input:    `call:f{a:<|"|>x<|"|> , nested:{b:<|"|>y<|"|> }}`,
+			wantName: "f",
+			wantArgs: map[string]string{"a": "x", "b": "y"},
+		},
+		{
+			name:     "trailing_space_inside_value_preserved",
+			input:    `call:f{a:<|"|>x <|"|>}`,
+			wantName: "f",
+			wantArgs: map[string]string{"a": "x "},
+		},
+		{
+			name:     "space_before_comma_and_json_key",
+			input:    `call:f{"a":<|"|>x<|"|> , "b":<|"|>y<|"|>}`,
+			wantName: "f",
+			wantArgs: map[string]string{"a": "x", "b": "y"},
+		},
+		{
+			name:     "trailing_comma_after_space",
+			input:    `call:f{a:<|"|>x<|"|> , }`,
+			wantName: "f",
+			wantArgs: map[string]string{"a": "x"},
+		},
+		{
+			name:     "bare_pipe_token_multiline",
+			input:    "call:f{\n  a:<|>x<|>\n  b:<|>y<|>\n}",
+			wantName: "f",
+			wantArgs: map[string]string{"a": "x", "b": "y"},
+		},
+		{
+			name:     "truncated_second_quoted_arg_after_space_comma",
+			input:    `call:f{a:<|"|>x<|"|> , b:<|"|>trunc`,
+			wantName: "f",
+			wantArgs: map[string]string{"a": "x", "b": "trunc"},
+		},
+		{
+			name:      "embedded_token_with_newline_and_colon_stays_single_value",
+			input:     "call:say{text:<|\"|>line1 <|\"|>\nnote: y<|\"|>}Tail",
+			wantName:  "say",
+			wantArgs:  map[string]string{"text": "line1 <|\"|>\nnote: y"},
+			wantAfter: "Tail",
+		},
+		{
+			name:      "embedded_token_with_space_comma_and_colon_stays_single_value",
+			input:     `call:say{text:<|"|>a <|"|> , note: b<|"|>}Tail`,
+			wantName:  "say",
+			wantArgs:  map[string]string{"text": `a <|"|> , note: b`},
+			wantAfter: "Tail",
+		},
+		{
+			name:     "two_embedded_tokens_with_newline_and_colon_stay_single_value",
+			input:    "call:say{text:<|\"|>a <|\"|>\nnote: b<|\"|>c<|\"|>}",
+			wantName: "say",
+			wantArgs: map[string]string{"text": "a <|\"|>\nnote: b<|\"|>c"},
+		},
+		{
+			name:     "two_embedded_tokens_with_space_comma_and_colon_stay_single_value",
+			input:    `call:say{text:<|"|>a <|"|> , note: b<|"|>c<|"|>}`,
+			wantName: "say",
+			wantArgs: map[string]string{"text": `a <|"|> , note: b<|"|>c`},
+		},
+		{
+			name:     "two_embedded_tokens_with_comma_after_bare_word_stay_single_value",
+			input:    `call:say{text:<|"|>a <|"|> , note: b, <|"|>c<|"|>}`,
+			wantName: "say",
+			wantArgs: map[string]string{"text": `a <|"|> , note: b, <|"|>c`},
+		},
+		{
+			name:     "two_embedded_tokens_after_json_quote_stay_single_value",
+			input:    `call:say{text:<|"|>a <|"|> , note: "hi" <|"|>c<|"|>}`,
+			wantName: "say",
+			wantArgs: map[string]string{"text": `a <|"|> , note: "hi" <|"|>c`},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := ParseToolCalls(tc.input)
+			if len(calls) != 1 {
+				t.Fatalf("expected 1 call, got %d: %+v", len(calls), calls)
+			}
+			if calls[0].Function.Name != tc.wantName {
+				t.Errorf("name: got %q, want %q", calls[0].Function.Name, tc.wantName)
+			}
+			if len(calls[0].Function.Arguments) != len(tc.wantArgs) {
+				t.Fatalf("got %d args (%+v), want %d (%+v)", len(calls[0].Function.Arguments), calls[0].Function.Arguments, len(tc.wantArgs), tc.wantArgs)
+			}
+			for k, want := range tc.wantArgs {
+				if got := calls[0].Function.Arguments[k]; got != want {
+					t.Errorf("arg %q: got %q, want %q", k, got, want)
+				}
+			}
+			if tc.wantAfter != "" {
+				if got := TextAfterToolCalls(tc.input); got != tc.wantAfter {
+					t.Errorf("TextAfterToolCalls: got %q, want %q", got, tc.wantAfter)
+				}
+			}
+		})
+	}
+}
+
+func TestTextAfterToolCalls_EmbeddedGemmaQuoteTokensWithTail(t *testing.T) {
+	inputs := []string{
+		`call:say{text:<|"|>he said <|"|> "hi" ok<|"|>}Tail`,
+		`call:say{text:<|"|>a <|"|> , b<|"|>}Tail`,
+		`call:say{text:<|"|>x <|"|> note: y<|"|>}Tail`,
+	}
+	for _, input := range inputs {
+		if got := TextAfterToolCalls(input); got != "Tail" {
+			t.Errorf("TextAfterToolCalls(%q): got %q, want %q", input, got, "Tail")
+		}
+	}
+}
+
+func TestParseGemmaToolCalls_TwoPrettyPrintedCalls(t *testing.T) {
+	input := "call:a{\n  x:<|\"|>v<|\"|>\n  y:<|\"|>w<|\"|>\n}\ncall:b{z:<|\"|>q<|\"|> , n:1}Done."
+	calls := ParseToolCalls(input)
+	if len(calls) != 2 {
+		t.Fatalf("expected 2 calls, got %d: %+v", len(calls), calls)
+	}
+	if calls[0].Function.Name != "a" || calls[0].Function.Arguments["x"] != "v" || calls[0].Function.Arguments["y"] != "w" {
+		t.Errorf("call[0]: got %+v, want a(x=v, y=w)", calls[0])
+	}
+	if calls[1].Function.Name != "b" || calls[1].Function.Arguments["z"] != "q" || calls[1].Function.Arguments["n"] != "1" {
+		t.Errorf("call[1]: got %+v, want b(z=q, n=1)", calls[1])
+	}
+	if got := TextAfterToolCalls(input); got != "Done." {
+		t.Errorf("TextAfterToolCalls: got %q, want %q", got, "Done.")
+	}
+}
+
+func FuzzParseGemmaToolCalls(f *testing.F) {
+	f.Add(`call:a{x:<|"|>v<|"|> } call:b{y:<|"|>w<|"|>}`)
+	f.Add(`call:f{a:<|"|>x<|"|> , b:<|"|>y<|"|>}`)
+	f.Add("call:f{\n  a:<|\"|>x<|\"|>\n  b:<|\"|>y<|\"|>\n}")
+	f.Add(`call:say{text:<|"|>he said <|"|> "hi" ok<|"|>}Tail`)
+	f.Add(`call:say{text:<|"|>a <|"|> , b<|"|>}Tail`)
+	f.Add(`call:say{text:<|"|>x <|"|> note: y<|"|>}Tail`)
+	f.Add("call:say{text:<|\"|>a <|\"|>\nnote: b<|\"|>c<|\"|>}")
+	f.Add(`call:say{text:<|"|>a <|"|> , note: b<|"|>c<|"|>}`)
+	f.Add(`call:say{text:it's a "} test", n:1}Tail`)
+	f.Fuzz(func(t *testing.T, s string) {
+		parseGemmaToolCalls(s)
+		stripGemmaCallBlocks(s)
+		ParseToolCalls(s)
+		TextAfterToolCalls(s)
+	})
 }
