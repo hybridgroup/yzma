@@ -192,8 +192,9 @@ func parseStandardToolCalls(response string) []ToolCall {
 	return calls
 }
 
-// parseStandardToolCallBlock parses one JSON tool call object or one or more
-// Qwen <function=…> calls from the content inside a <tool_call> block.
+// parseStandardToolCallBlock parses one JSON tool call object, one or more
+// Qwen <function=…> calls, or a GLM <arg_key>/<arg_value> call from the
+// content inside a <tool_call> block.
 func parseStandardToolCallBlock(content string) []ToolCall {
 	var parsed struct {
 		Name      string                 `json:"name"`
@@ -249,6 +250,13 @@ func parseStandardToolCallBlock(content string) []ToolCall {
 	if idx := strings.Index(normalized, "<function="); idx >= 0 {
 		if qwenCalls := parseQwenToolCalls(normalized[idx:]); len(qwenCalls) > 0 {
 			return qwenCalls
+		}
+	}
+	// GLM 4.5 wraps name + <arg_key>/<arg_value> pairs inside <tool_call> tags,
+	// either on one line or with the name, each key, and each value on separate lines.
+	if strings.Contains(content, glmKeyOpen) {
+		if call, ok := parseGLMCall(content); ok {
+			return []ToolCall{call}
 		}
 	}
 	return nil
