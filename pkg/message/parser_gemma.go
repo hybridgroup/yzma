@@ -173,31 +173,92 @@ func stripGemmaCallBlocks(s string) string {
 	return s
 }
 
+// findPlainBraceEnd finds the matching closing brace for the opening brace at
+// position 0 using simple brace depth counting without quote awareness. Used
+// as a fallback in TextAfterToolCalls when quote-aware matching returns -1.
+func findPlainBraceEnd(s string) int {
+	if len(s) == 0 || s[0] != '{' {
+		return -1
+	}
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// findJSONStringEnd scans from an opening '"' at openIdx and returns the index
+// of its matching unescaped closing '"', or -1 if no closing quote exists.
+func findJSONStringEnd(s string, openIdx int) int {
+	i := openIdx + 1
+	for i < len(s) {
+		if s[i] == '\\' {
+			i += 2 // skip escaped character
+			continue
+		}
+		if s[i] == '"' {
+			return i
+		}
+		i++
+	}
+	return -1
+}
+
+// isGemmaWhitespace reports whether b is ASCII whitespace inside a Gemma call.
+func isGemmaWhitespace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r'
+}
+
+// isStandardQuoteFollow reports whether b can follow a closing standard double
+// quote — comma, closing brace, or ASCII whitespace.
+func isStandardQuoteFollow(b byte) bool {
+	return b == ',' || b == '}' || isGemmaWhitespace(b)
+}
+
+// isStructuralQuoteStart reports whether the '"' at idx begins a JSON-quoted
+// key or value — i.e. the nearest preceding non-whitespace byte is a structural
+// delimiter ({, [, ,, or :).
+func isStructuralQuoteStart(s string, idx int) bool {
+	j := idx - 1
+	for j >= 0 && isGemmaWhitespace(s[j]) {
+		j--
+	}
+	if j < 0 {
+		return false
+	}
+	switch s[j] {
+	case '{', '[', ',', ':':
+		return true
+	}
+	return false
+}
+
 // findGemmaBraceEnd finds the closing brace that matches the opening brace at
 // position 0, accounting for nested braces. Returns the index of the closing
 // brace, or -1 if not found. Braces inside quoted strings are ignored so that
 // content like `board[move-1] != 0 {` doesn't break the match.
 //
-// Two quoting modes are supported:
-//   - Gemma4 quote tokens (<|"|> or <">): paired as open/close delimiters;
-//     everything between them (including standard " and braces) is skipped.
-//   - Standard JSON " quotes: used only when no Gemma quote tokens are present
-//     in the input, since they contain a literal " that would confuse
-//     JSON-style string scanning.
+// Two quoting modes are supported, including mixed within the same response:
+//   - Gemma quote tokens from gemmaQuoteTokens (<|"|>, <">, and Gemma 3
+//     gemmaBarePipeToken <|>): checked first and paired as open/close
+//     delimiters; everything between them (including standard " and braces) is
+//     skipped.
+//   - Standard JSON " quotes: handled outside a Gemma quote span at structural
+//     key/value boundaries, or as a closed whitespace-delimited quoted phrase
+//     inside an unquoted value whose closing '"' is followed by ',', '}', or
+//     whitespace with a closing brace still ahead. Unclosed stray quotes
+//     (e.g. note:say "hi}Tail) are not allowed to swallow the closing brace.
 func findGemmaBraceEnd(s string) int {
 	if len(s) == 0 || s[0] != '{' {
 		return -1
-	}
-
-	// When any Gemma quote token is present, use Gemma-style quoting.
-	// Standard " characters inside Gemma-delimited values must NOT be
-	// treated as JSON string boundaries.
-	useJSONQuotes := true
-	for _, tok := range gemmaQuoteTokens {
-		if strings.Contains(s, tok) {
-			useJSONQuotes = false
-			break
-		}
 	}
 
 	depth := 0
@@ -223,22 +284,28 @@ func findGemmaBraceEnd(s string) int {
 			continue
 		}
 
-		// Skip standard JSON quoted strings only when the model is using
-		// pure JSON format (no Gemma quote tokens anywhere in the tool call).
-		if useJSONQuotes && s[i] == '"' {
-			i++
-			for i < len(s) {
-				if s[i] == '\\' {
-					i += 2 // skip escaped character
+		// Skip standard JSON quoted strings outside a Gemma quote span.
+		// At structural boundaries ({, [, ,, : with optional whitespace) skip
+		// any closed JSON string; after whitespace inside an unquoted value
+		// (e.g. text:it's a "} test", n:1}) only skip when the first closing '"'
+		// is followed by ',', '}', or whitespace and a '}' still follows, so a
+		// stray quote (e.g. note:say "hi} call:b{z:"q"}) cannot pair with a
+		// later opening quote and swallow the call's closing brace.
+		if s[i] == '"' && i > 0 {
+			if isStructuralQuoteStart(s, i) {
+				if closeIdx := findJSONStringEnd(s, i); closeIdx >= 0 {
+					i = closeIdx + 1
 					continue
 				}
-				if s[i] == '"' {
-					i++
-					break
+			} else if isGemmaWhitespace(s[i-1]) {
+				if closeIdx := findJSONStringEnd(s, i); closeIdx >= 0 &&
+					closeIdx+1 < len(s) &&
+					isStandardQuoteFollow(s[closeIdx+1]) &&
+					strings.IndexByte(s[closeIdx+1:], '}') >= 0 {
+					i = closeIdx + 1
+					continue
 				}
-				i++
 			}
-			continue
 		}
 
 		switch s[i] {
@@ -309,8 +376,12 @@ func findClosingStandardQuote(s string) int {
 
 		pos := searchFrom + idx
 
-		// Skip escaped quotes.
-		if pos > 0 && s[pos-1] == '\\' {
+		// Skip escaped quotes (an odd number of immediately preceding backslashes).
+		backslashes := 0
+		for j := pos - 1; j >= 0 && s[j] == '\\'; j-- {
+			backslashes++
+		}
+		if backslashes%2 == 1 {
 			searchFrom = pos + 1
 			continue
 		}
@@ -320,9 +391,7 @@ func findClosingStandardQuote(s string) int {
 			return pos
 		}
 
-		next := s[afterQuote]
-		if next == ',' || next == '}' || next == ' ' ||
-			next == '\n' || next == '\r' || next == '\t' {
+		if isStandardQuoteFollow(s[afterQuote]) {
 			return pos
 		}
 
@@ -331,7 +400,8 @@ func findClosingStandardQuote(s string) int {
 }
 
 // parseGemmaArgs parses the key-value pairs inside a Gemma4 tool call argument
-// block. Values are delimited by <|"|> or <"> tokens (acting as quotes).
+// block. Values may be delimited by any token in gemmaQuoteTokens (<|"|>, <">,
+// or Gemma 3 gemmaBarePipeToken <|>) or standard JSON double quotes.
 // Format: key1:<|"|>value1<|"|>, key2:<|"|>value2<|"|>
 func parseGemmaArgs(raw string) map[string]string {
 	args := make(map[string]string)
@@ -343,7 +413,7 @@ func parseGemmaArgs(raw string) map[string]string {
 			break
 		}
 
-		key := strings.TrimLeft(remaining[:colonIdx], ", \t\n")
+		key := strings.TrimLeft(remaining[:colonIdx], ", \t\r\n")
 		key = strings.Trim(key, "\"")
 		remaining = remaining[colonIdx+1:]
 

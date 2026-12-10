@@ -378,3 +378,245 @@ func TestStripMarkup_BarePipeTokenCallBlock(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+func TestParseGemmaToolCalls_JSONQuotedBraceBeforeGemmaQuotedCall(t *testing.T) {
+	// Call 1 uses JSON quotes containing an unbalanced closing brace, while
+	// Call 2 uses Gemma quote tokens. Call 2's quote tokens must not disable
+	// JSON quote handling for Call 1.
+	response := `call:write{text:"close } brace"} call:speak{command:<|"|>hi<|"|>}Done.`
+	calls := ParseToolCalls(response)
+	if len(calls) != 2 {
+		t.Fatalf("expected 2 calls, got %d: %+v", len(calls), calls)
+	}
+	if calls[0].Function.Name != "write" || calls[0].Function.Arguments["text"] != "close } brace" {
+		t.Errorf("call[0]: got %+v, want write(text=%q)", calls[0], "close } brace")
+	}
+	if calls[1].Function.Name != "speak" || calls[1].Function.Arguments["command"] != "hi" {
+		t.Errorf("call[1]: got %+v, want speak(command=%q)", calls[1], "hi")
+	}
+	if got := StripMarkup(response); got != "Done." {
+		t.Errorf("StripMarkup: got %q, want %q", got, "Done.")
+	}
+}
+
+func TestParseGemmaToolCalls_MixedQuotingWithBraces(t *testing.T) {
+	response := `call:write{text:"close } brace", label:<|"|>ok<|"|>}`
+	calls := ParseToolCalls(response)
+	if len(calls) != 1 {
+		t.Fatalf("expected 1 call, got %d: %+v", len(calls), calls)
+	}
+	if calls[0].Function.Arguments["text"] != "close } brace" {
+		t.Errorf("text: got %q, want %q", calls[0].Function.Arguments["text"], "close } brace")
+	}
+	if calls[0].Function.Arguments["label"] != "ok" {
+		t.Errorf("label: got %q, want %q", calls[0].Function.Arguments["label"], "ok")
+	}
+}
+
+func TestParseGemmaToolCalls_BareValueWithInchMark(t *testing.T) {
+	// A bare value containing a quote character mid-token (not at a key/value
+	// boundary) must not swallow the rest of the call.
+	response := `call:measure{height:5", unit:<|"|>in<|"|>}`
+	calls := ParseToolCalls(response)
+	if len(calls) != 1 {
+		t.Fatalf("expected 1 call, got %d: %+v", len(calls), calls)
+	}
+	if calls[0].Function.Arguments["height"] != `5"` {
+		t.Errorf("height: got %q, want %q", calls[0].Function.Arguments["height"], `5"`)
+	}
+	if calls[0].Function.Arguments["unit"] != "in" {
+		t.Errorf("unit: got %q, want %q", calls[0].Function.Arguments["unit"], "in")
+	}
+}
+
+func TestParseGemmaToolCalls_EscapedBackslashBeforeClosingQuote(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		wantPath string
+		wantMode string
+	}{
+		{
+			name:     "even_backslashes_close_quote",
+			input:    `call:read{path:"C:\\Users\\alice\\", mode:"fast"}`,
+			wantPath: `C:\\Users\\alice\\`,
+			wantMode: "fast",
+		},
+		{
+			name:     "odd_backslash_stays_escaped",
+			input:    `call:read{path:"say \"hi\"", mode:"fast"}`,
+			wantPath: `say \"hi\"`,
+			wantMode: "fast",
+		},
+		{
+			name:     "three_backslashes_stay_escaped",
+			input:    `call:read{path:"a\\\"b", mode:"fast"}`,
+			wantPath: `a\\\"b`,
+			wantMode: "fast",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := ParseToolCalls(tc.input)
+			if len(calls) != 1 {
+				t.Fatalf("expected 1 call, got %d: %+v", len(calls), calls)
+			}
+			if calls[0].Function.Arguments["path"] != tc.wantPath {
+				t.Errorf("path: got %q, want %q", calls[0].Function.Arguments["path"], tc.wantPath)
+			}
+			if calls[0].Function.Arguments["mode"] != tc.wantMode {
+				t.Errorf("mode: got %q, want %q", calls[0].Function.Arguments["mode"], tc.wantMode)
+			}
+		})
+	}
+}
+
+func TestParseGemmaToolCalls_WhitespaceBeforeClosingBraceTwoCalls(t *testing.T) {
+	// Ensure a space before '}' in the first call still splits into two calls
+	// rather than merging into the second call.
+	input := `call:a{x:<|"|>v<|"|> } call:b{y:<|"|>w<|"|>}`
+	calls := ParseToolCalls(input)
+	if len(calls) != 2 {
+		t.Fatalf("expected 2 calls, got %d: %+v", len(calls), calls)
+	}
+	if calls[0].Function.Name != "a" {
+		t.Errorf("call[0].Name: got %q, want %q", calls[0].Function.Name, "a")
+	}
+	if calls[1].Function.Name != "b" || calls[1].Function.Arguments["y"] != "w" {
+		t.Errorf("call[1]: got %+v, want b(y=%q)", calls[1], "w")
+	}
+}
+
+func TestParseGemmaToolCalls_EmbeddedQuoteTokensFollowedBySpace(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		wantText string
+	}{
+		{
+			name:     "embedded_token_before_space_and_quote",
+			input:    `call:say{text:<|"|>he said <|"|> "hi" ok<|"|>}`,
+			wantText: `he said <|"|> "hi" ok`,
+		},
+		{
+			name:     "embedded_token_before_space_and_comma",
+			input:    `call:say{text:<|"|>a <|"|> , b<|"|>}`,
+			wantText: `a <|"|> , b`,
+		},
+		{
+			name:     "embedded_token_before_space_and_word_colon",
+			input:    `call:say{text:<|"|>x <|"|> note: y<|"|>}`,
+			wantText: `x <|"|> note: y`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := ParseToolCalls(tc.input)
+			if len(calls) != 1 {
+				t.Fatalf("expected 1 call, got %d: %+v", len(calls), calls)
+			}
+			if len(calls[0].Function.Arguments) != 1 {
+				t.Fatalf("expected 1 argument, got %d: %+v", len(calls[0].Function.Arguments), calls[0].Function.Arguments)
+			}
+			if calls[0].Function.Arguments["text"] != tc.wantText {
+				t.Errorf("text: got %q, want %q", calls[0].Function.Arguments["text"], tc.wantText)
+			}
+		})
+	}
+}
+
+func TestParseGemmaToolCalls_UnclosedStrayQuoteInUnquotedValue(t *testing.T) {
+	tests := []struct {
+		name      string
+		input     string
+		wantStrip string
+	}{
+		{
+			name:      "no_later_quote",
+			input:     `call:say{text:<|"|>ok<|"|>, note:say "hi}Tail`,
+			wantStrip: "Tail",
+		},
+		{
+			name:      "later_quote_in_tail",
+			input:     `call:say{text:<|"|>ok<|"|>, note:say "hi}Tail "later"`,
+			wantStrip: `Tail "later"`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := ParseToolCalls(tc.input)
+			if len(calls) != 1 {
+				t.Fatalf("expected 1 call, got %d: %+v", len(calls), calls)
+			}
+			if calls[0].Function.Arguments["text"] != "ok" {
+				t.Errorf("text: got %q, want %q", calls[0].Function.Arguments["text"], "ok")
+			}
+			if calls[0].Function.Arguments["note"] != `say "hi` {
+				t.Errorf("note: got %q, want %q", calls[0].Function.Arguments["note"], `say "hi`)
+			}
+			if got := StripMarkup(tc.input); got != tc.wantStrip {
+				t.Errorf("StripMarkup: got %q, want %q", got, tc.wantStrip)
+			}
+		})
+	}
+}
+
+func TestParseGemmaToolCalls_UnclosedStrayQuoteBeforeSecondCall(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		wantCall map[string]string
+	}{
+		{
+			name:     "second_call_with_gemma_and_json_quotes",
+			input:    `call:a{t:<|"|>x<|"|>, n:say "hi} call:b{y:<|"|>w<|"|>, z:"q"}`,
+			wantCall: map[string]string{"y": "w", "z": "q"},
+		},
+		{
+			name:     "second_call_with_json_quote_only",
+			input:    `call:a{t:<|"|>x<|"|>, n:say "hi} call:b{z:"q"}`,
+			wantCall: map[string]string{"z": "q"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := ParseToolCalls(tc.input)
+			if len(calls) != 2 {
+				t.Fatalf("expected 2 calls, got %d: %+v", len(calls), calls)
+			}
+			if calls[0].Function.Name != "a" || calls[0].Function.Arguments["t"] != "x" || calls[0].Function.Arguments["n"] != `say "hi` {
+				t.Errorf("call[0]: got %+v, want a(t=%q, n=%q)", calls[0], "x", `say "hi`)
+			}
+			if calls[1].Function.Name != "b" {
+				t.Errorf("call[1].Name: got %q, want %q", calls[1].Function.Name, "b")
+			}
+			for k, want := range tc.wantCall {
+				if got := calls[1].Function.Arguments[k]; got != want {
+					t.Errorf("call[1].Arguments[%q]: got %q, want %q", k, got, want)
+				}
+			}
+			if got := StripMarkup(tc.input); got != "" {
+				t.Errorf("StripMarkup: got %q, want %q", got, "")
+			}
+		})
+	}
+}
+
+func TestParseGemmaToolCalls_QuotedBraceInsideUnquotedValue(t *testing.T) {
+	input := `call:say{text:it's a "} test", n:1}Tail`
+	braceBlock := input[len("call:say"):]
+	wantEnd := len(`{text:it's a "} test", n:1}`) - 1
+	if got := findGemmaBraceEnd(braceBlock); got != wantEnd {
+		t.Fatalf("findGemmaBraceEnd: got %d, want %d", got, wantEnd)
+	}
+	if got := StripMarkup(input); got != "Tail" {
+		t.Errorf("StripMarkup: got %q, want %q", got, "Tail")
+	}
+	if got := TextAfterToolCalls(input); got != "Tail" {
+		t.Errorf("TextAfterToolCalls: got %q, want %q", got, "Tail")
+	}
+}

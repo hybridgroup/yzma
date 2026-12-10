@@ -302,6 +302,63 @@ func TestTextAfterToolCalls_Qwen(t *testing.T) {
 	}
 }
 
+func TestTextAfterToolCalls_GemmaQuotedBraces(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{
+			name:  "gemma_pipe_quote_unbalanced_brace",
+			input: `Thinking... call:write{text:<|"|>close } brace<|"|>}Hello there!`,
+			want:  "Hello there!",
+		},
+		{
+			name:  "json_quote_unbalanced_brace",
+			input: `Thinking... call:write{text:"close } brace"}Hello there!`,
+			want:  "Hello there!",
+		},
+		{
+			name:  "unquoted_value_with_paired_quotes_containing_brace",
+			input: `call:say{text:it's a "} test", n:1}Tail`,
+			want:  "Tail",
+		},
+		{
+			name:  "embedded_gemma_token_before_space_and_quote",
+			input: `call:say{text:<|"|>he said <|"|> "hi" ok<|"|>}Tail`,
+			want:  "Tail",
+		},
+		{
+			name:  "embedded_gemma_token_before_space_and_comma",
+			input: `call:say{text:<|"|>a <|"|> , b<|"|>}Tail`,
+			want:  "Tail",
+		},
+		{
+			name:  "embedded_gemma_token_before_space_and_word_colon",
+			input: `call:say{text:<|"|>x <|"|> note: y<|"|>}Tail`,
+			want:  "Tail",
+		},
+		{
+			name:  "unclosed_stray_quote_in_unquoted_value",
+			input: `call:say{text:<|"|>ok<|"|>, note:say "hi}Tail`,
+			want:  "Tail",
+		},
+		{
+			name:  "unclosed_stray_quote_with_later_quote_in_tail_fallback",
+			input: `call:say{text:<|"|>ok<|"|>, note:say "hi}Tail "later"`,
+			want:  `Tail "later"`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := TextAfterToolCalls(tc.input); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestParseToolCalls_NegativeNumbers(t *testing.T) {
 	response := `<tool_call>
 {"name": "subtract", "arguments": {"a": -10, "b": -5.5}}
