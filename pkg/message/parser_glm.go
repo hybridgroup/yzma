@@ -33,43 +33,53 @@ func parseGLMToolCalls(content string) []ToolCall {
 		if !rec.isGLM {
 			continue
 		}
-		call := rec.text
-		argKeyIdx := strings.Index(call, glmKeyOpen)
-		if argKeyIdx == -1 {
-			continue
-		}
-
-		name := strings.TrimSpace(call[:argKeyIdx])
-		args := make(map[string]string)
-
-		// Parse all <arg_key>...</arg_key><arg_value>...</arg_value> pairs.
-		// Each tag is searched after the one before it, so out of order tags cannot panic.
-		remaining := call[argKeyIdx:]
-		for {
-			key, rest, ok := cutBetween(remaining, glmKeyOpen, glmKeyClose)
-			if !ok {
-				break
-			}
-			value, rest, ok := cutBetween(rest, glmValueOpen, glmValueClose)
-			if !ok {
-				break
-			}
-			args[key] = value
-			remaining = rest
-		}
-
-		if name != "" {
-			calls = append(calls, ToolCall{
-				Type: "function",
-				Function: ToolFunction{
-					Name:      name,
-					Arguments: args,
-				},
-			})
+		if call, ok := parseGLMCall(rec.text); ok {
+			calls = append(calls, call)
 		}
 	}
 
 	return calls
+}
+
+// parseGLMCall parses a single GLM tool call record containing a function name
+// followed by <arg_key>...</arg_key><arg_value>...</arg_value> pairs (either on
+// one line or across separate lines, e.g. inside a <tool_call> wrapper).
+func parseGLMCall(call string) (ToolCall, bool) {
+	argKeyIdx := strings.Index(call, glmKeyOpen)
+	if argKeyIdx == -1 {
+		return ToolCall{}, false
+	}
+
+	name := strings.TrimSpace(call[:argKeyIdx])
+	name = strings.TrimSpace(strings.TrimPrefix(name, "<tool_call>"))
+	if name == "" {
+		return ToolCall{}, false
+	}
+	args := make(map[string]string)
+
+	// Parse all <arg_key>...</arg_key><arg_value>...</arg_value> pairs.
+	// Each tag is searched after the one before it, so out of order tags cannot panic.
+	remaining := call[argKeyIdx:]
+	for {
+		key, rest, ok := cutBetween(remaining, glmKeyOpen, glmKeyClose)
+		if !ok {
+			break
+		}
+		value, rest, ok := cutBetween(rest, glmValueOpen, glmValueClose)
+		if !ok {
+			break
+		}
+		args[key] = value
+		remaining = rest
+	}
+
+	return ToolCall{
+		Type: "function",
+		Function: ToolFunction{
+			Name:      name,
+			Arguments: args,
+		},
+	}, true
 }
 
 type glmRecord struct {
@@ -134,7 +144,18 @@ func scanGLMRecordEnd(s string, cur, recordEnd int) int {
 
 		valOpenRel := strings.Index(s[afterKey:recordEnd], glmValueOpen)
 		if valOpenRel == -1 {
-			return recordEnd
+			if recordEnd >= len(s) {
+				return recordEnd
+			}
+			nextStart := recordEnd + 1
+			nextEnd := indexLineEnd(s, nextStart)
+			trimmed := strings.TrimLeft(s[nextStart:nextEnd], " \t")
+			if !strings.HasPrefix(trimmed, glmValueOpen) {
+				return recordEnd
+			}
+			afterKey = nextEnd - len(trimmed)
+			recordEnd = nextEnd
+			valOpenRel = 0
 		}
 		valStart := afterKey + valOpenRel + len(glmValueOpen)
 
