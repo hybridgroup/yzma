@@ -25,6 +25,7 @@ func stripGLMToolCallLines(s string) string {
 }
 
 // parseGLMToolCalls parses GLM-style tool calls with <arg_key>/<arg_value> tags.
+// Format: get_weather<arg_key>location</arg_key><arg_value>NYC</arg_value>
 func parseGLMToolCalls(content string) []ToolCall {
 	var calls []ToolCall
 
@@ -41,6 +42,8 @@ func parseGLMToolCalls(content string) []ToolCall {
 		name := strings.TrimSpace(call[:argKeyIdx])
 		args := make(map[string]string)
 
+		// Parse all <arg_key>...</arg_key><arg_value>...</arg_value> pairs.
+		// Each tag is searched after the one before it, so out of order tags cannot panic.
 		remaining := call[argKeyIdx:]
 		for {
 			key, rest, ok := cutBetween(remaining, glmKeyOpen, glmKeyClose)
