@@ -563,3 +563,60 @@ func TestParseGemmaToolCalls_UnclosedStrayQuoteInUnquotedValue(t *testing.T) {
 		})
 	}
 }
+
+func TestParseGemmaToolCalls_UnclosedStrayQuoteBeforeSecondCall(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		wantCall map[string]string
+	}{
+		{
+			name:     "second_call_with_gemma_and_json_quotes",
+			input:    `call:a{t:<|"|>x<|"|>, n:say "hi} call:b{y:<|"|>w<|"|>, z:"q"}`,
+			wantCall: map[string]string{"y": "w", "z": "q"},
+		},
+		{
+			name:     "second_call_with_json_quote_only",
+			input:    `call:a{t:<|"|>x<|"|>, n:say "hi} call:b{z:"q"}`,
+			wantCall: map[string]string{"z": "q"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := ParseToolCalls(tc.input)
+			if len(calls) != 2 {
+				t.Fatalf("expected 2 calls, got %d: %+v", len(calls), calls)
+			}
+			if calls[0].Function.Name != "a" || calls[0].Function.Arguments["t"] != "x" || calls[0].Function.Arguments["n"] != `say "hi` {
+				t.Errorf("call[0]: got %+v, want a(t=%q, n=%q)", calls[0], "x", `say "hi`)
+			}
+			if calls[1].Function.Name != "b" {
+				t.Errorf("call[1].Name: got %q, want %q", calls[1].Function.Name, "b")
+			}
+			for k, want := range tc.wantCall {
+				if got := calls[1].Function.Arguments[k]; got != want {
+					t.Errorf("call[1].Arguments[%q]: got %q, want %q", k, got, want)
+				}
+			}
+			if got := StripMarkup(tc.input); got != "" {
+				t.Errorf("StripMarkup: got %q, want %q", got, "")
+			}
+		})
+	}
+}
+
+func TestParseGemmaToolCalls_QuotedBraceInsideUnquotedValue(t *testing.T) {
+	input := `call:say{text:it's a "} test", n:1}Tail`
+	braceBlock := input[len("call:say"):]
+	wantEnd := len(`{text:it's a "} test", n:1}`) - 1
+	if got := findGemmaBraceEnd(braceBlock); got != wantEnd {
+		t.Fatalf("findGemmaBraceEnd: got %d, want %d", got, wantEnd)
+	}
+	if got := StripMarkup(input); got != "Tail" {
+		t.Errorf("StripMarkup: got %q, want %q", got, "Tail")
+	}
+	if got := TextAfterToolCalls(input); got != "Tail" {
+		t.Errorf("TextAfterToolCalls: got %q, want %q", got, "Tail")
+	}
+}

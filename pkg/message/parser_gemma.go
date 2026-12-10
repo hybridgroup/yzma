@@ -217,6 +217,12 @@ func isGemmaWhitespace(b byte) bool {
 	return b == ' ' || b == '\t' || b == '\n' || b == '\r'
 }
 
+// isStandardQuoteFollow reports whether b can follow a closing standard double
+// quote — comma, closing brace, or ASCII whitespace.
+func isStandardQuoteFollow(b byte) bool {
+	return b == ',' || b == '}' || isGemmaWhitespace(b)
+}
+
 // isStructuralQuoteStart reports whether the '"' at idx begins a JSON-quoted
 // key or value — i.e. the nearest preceding non-whitespace byte is a structural
 // delimiter ({, [, ,, or :).
@@ -247,9 +253,9 @@ func isStructuralQuoteStart(s string, idx int) bool {
 //     skipped.
 //   - Standard JSON " quotes: handled outside a Gemma quote span at structural
 //     key/value boundaries, or as a closed whitespace-delimited quoted phrase
-//     inside an unquoted value when a closing brace still follows. Unclosed
-//     stray quotes (e.g. note:say "hi}Tail) are not allowed to swallow the
-//     closing brace.
+//     inside an unquoted value whose closing '"' is followed by ',', '}', or
+//     whitespace with a closing brace still ahead. Unclosed stray quotes
+//     (e.g. note:say "hi}Tail) are not allowed to swallow the closing brace.
 func findGemmaBraceEnd(s string) int {
 	if len(s) == 0 || s[0] != '{' {
 		return -1
@@ -281,9 +287,10 @@ func findGemmaBraceEnd(s string) int {
 		// Skip standard JSON quoted strings outside a Gemma quote span.
 		// At structural boundaries ({, [, ,, : with optional whitespace) skip
 		// any closed JSON string; after whitespace inside an unquoted value
-		// (e.g. text:it's a "} test", n:1}) only skip when a closing '"' is
-		// followed by a remaining '}' so a stray quote (e.g. note:say "hi}Tail)
-		// cannot swallow the call's closing brace.
+		// (e.g. text:it's a "} test", n:1}) only skip when the first closing '"'
+		// is followed by ',', '}', or whitespace and a '}' still follows, so a
+		// stray quote (e.g. note:say "hi} call:b{z:"q"}) cannot pair with a
+		// later opening quote and swallow the call's closing brace.
 		if s[i] == '"' && i > 0 {
 			if isStructuralQuoteStart(s, i) {
 				if closeIdx := findJSONStringEnd(s, i); closeIdx >= 0 {
@@ -292,6 +299,8 @@ func findGemmaBraceEnd(s string) int {
 				}
 			} else if isGemmaWhitespace(s[i-1]) {
 				if closeIdx := findJSONStringEnd(s, i); closeIdx >= 0 &&
+					closeIdx+1 < len(s) &&
+					isStandardQuoteFollow(s[closeIdx+1]) &&
 					strings.IndexByte(s[closeIdx+1:], '}') >= 0 {
 					i = closeIdx + 1
 					continue
@@ -382,9 +391,7 @@ func findClosingStandardQuote(s string) int {
 			return pos
 		}
 
-		next := s[afterQuote]
-		if next == ',' || next == '}' || next == ' ' ||
-			next == '\n' || next == '\r' || next == '\t' {
+		if isStandardQuoteFollow(s[afterQuote]) {
 			return pos
 		}
 
