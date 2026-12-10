@@ -338,19 +338,85 @@ func gemmaArgKeyValueStart(s string) int {
 	return -1
 }
 
+// isValidGemmaNextValue reports whether val (the trimmed text immediately after
+// a candidate next argument's colon) begins a plausible Gemma argument value
+// rather than the continuation of a single quoted string containing embedded
+// quote tokens (such as `call:say{text:<|"|>a <|"|> , note: b<|"|>c<|"|>}`).
+func isValidGemmaNextValue(val, token string, remainingTokens int) bool {
+	if val == "" {
+		return false
+	}
+
+	// Gemma-quoted next value (same or alternate Gemma delimiter).
+	for _, tok := range gemmaQuoteTokens {
+		if strings.HasPrefix(val, tok) {
+			if tok == token {
+				// Accept an even remaining token count, or a single opening
+				// token for a truncated final argument.
+				return remainingTokens%2 == 0 || remainingTokens == 1
+			}
+			return remainingTokens%2 == 0
+		}
+	}
+
+	// Standard JSON-quoted next value: must close cleanly before end, ',', '}',
+	// ']', or whitespace + separator/next key, with even remaining Gemma tokens.
+	if val[0] == '"' {
+		if remainingTokens%2 != 0 {
+			return false
+		}
+		end := findJSONStringEnd(val, 0)
+		if end == -1 {
+			return false
+		}
+		after := strings.TrimLeft(val[end+1:], " \t\r\n")
+		if after == "" || after[0] == '}' || after[0] == ']' {
+			return true
+		}
+		if after[0] == ',' {
+			afterComma := strings.TrimLeft(after[1:], " \t\r\n")
+			return afterComma == "" || afterComma[0] == '}' || afterComma[0] == ']' || gemmaArgKeyValueStart(afterComma) != -1
+		}
+		return gemmaArgKeyValueStart(after) != -1
+	}
+
+	// Nested object value: must have a matching brace and even remaining tokens.
+	if val[0] == '{' {
+		return remainingTokens%2 == 0 && findGemmaBraceEnd(val) != -1
+	}
+
+	// Bare value (number, bool, identifier, etc.): read to ',' or '}' (matching
+	// parseGemmaArgs). A real bare value does not contain the enclosing Gemma
+	// quote token, and any comma after it must lead to end/delimiter or another
+	// argument key.
+	if remainingTokens%2 != 0 {
+		return false
+	}
+	bare := val
+	sepIdx := strings.IndexAny(val, ",}")
+	if sepIdx != -1 {
+		bare = val[:sepIdx]
+	}
+	if strings.Contains(bare, token) {
+		return false
+	}
+	if sepIdx != -1 && val[sepIdx] == ',' {
+		afterComma := strings.TrimLeft(val[sepIdx+1:], " \t\r\n")
+		return afterComma == "" || afterComma[0] == '}' || afterComma[0] == ']' || gemmaArgKeyValueStart(afterComma) != -1
+	}
+	return true
+}
+
 // canCloseGemmaQuoteAfterWhitespace reports whether a candidate closing Gemma
 // quote token followed by ASCII whitespace actually ends the current argument
 // value rather than appearing embedded inside the string content.
 //
 // It accepts whitespace followed by:
 //   - end of string (or closing `}` / `]` with an even remaining token count),
-//   - a comma before end/closing delimiter or before a valid next argument key,
-//   - a newline before a valid next argument key (pretty-printed comma-less args).
-//
-// When a next argument key follows, an even remaining count of `token` (or a
-// next value that itself opens with `token`, e.g. a truncated second argument)
-// distinguishes a real argument boundary from an embedded quote token inside a
-// single value (such as `call:say{text:<|"|>a <|"|> , b<|"|>}`).
+//   - a comma before end/closing delimiter or before a valid next argument key
+//     and plausible argument value,
+//   - a newline before a valid next argument key and plausible argument value
+//     (pretty-printed comma-less args).
 func canCloseGemmaQuoteAfterWhitespace(s, token string, afterQuote int) bool {
 	next := afterQuote
 	sawNewline := false
@@ -364,8 +430,9 @@ func canCloseGemmaQuoteAfterWhitespace(s, token string, afterQuote int) bool {
 	if len(rest) == 0 {
 		return true
 	}
+	remainingTokens := strings.Count(s[afterQuote:], token)
 	if rest[0] == '}' || rest[0] == ']' {
-		return strings.Count(s[afterQuote:], token)%2 == 0
+		return remainingTokens%2 == 0
 	}
 
 	var keyCand string
@@ -377,7 +444,7 @@ func canCloseGemmaQuoteAfterWhitespace(s, token string, afterQuote int) bool {
 		}
 		afterComma := rest[j:]
 		if len(afterComma) == 0 || afterComma[0] == '}' || afterComma[0] == ']' {
-			return strings.Count(s[afterQuote:], token)%2 == 0
+			return remainingTokens%2 == 0
 		}
 		keyCand = afterComma
 	case sawNewline:
@@ -390,11 +457,8 @@ func canCloseGemmaQuoteAfterWhitespace(s, token string, afterQuote int) bool {
 	if valIdx == -1 {
 		return false
 	}
-	if strings.Count(s[afterQuote:], token)%2 == 0 {
-		return true
-	}
 	val := strings.TrimLeft(keyCand[valIdx:], " \t\r\n")
-	return strings.HasPrefix(val, token)
+	return isValidGemmaNextValue(val, token, remainingTokens)
 }
 
 // findClosingGemmaQuote finds the position of the closing quote token that

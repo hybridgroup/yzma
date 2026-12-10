@@ -655,6 +655,30 @@ func TestParseGemmaToolCalls_WhitespaceAfterClosingQuote(t *testing.T) {
 			wantArgs: map[string]string{"a": "x", "angle": "90"},
 		},
 		{
+			name:     "space_before_comma_bare_then_quoted_value",
+			input:    `call:f{a:<|"|>x<|"|> , angle: 90, b:<|"|>y<|"|>}`,
+			wantName: "f",
+			wantArgs: map[string]string{"a": "x", "angle": "90", "b": "y"},
+		},
+		{
+			name:     "space_before_comma_and_json_quoted_next_value",
+			input:    `call:f{a:<|"|>x<|"|> , b:"y"}`,
+			wantName: "f",
+			wantArgs: map[string]string{"a": "x", "b": "y"},
+		},
+		{
+			name:     "space_before_comma_and_nested_object",
+			input:    `call:f{a:<|"|>x<|"|> , nested:{b:<|"|>y<|"|> }}`,
+			wantName: "f",
+			wantArgs: map[string]string{"a": "x", "b": "y"},
+		},
+		{
+			name:     "trailing_space_inside_value_preserved",
+			input:    `call:f{a:<|"|>x <|"|>}`,
+			wantName: "f",
+			wantArgs: map[string]string{"a": "x "},
+		},
+		{
 			name:     "space_before_comma_and_json_key",
 			input:    `call:f{"a":<|"|>x<|"|> , "b":<|"|>y<|"|>}`,
 			wantName: "f",
@@ -691,6 +715,30 @@ func TestParseGemmaToolCalls_WhitespaceAfterClosingQuote(t *testing.T) {
 			wantName:  "say",
 			wantArgs:  map[string]string{"text": `a <|"|> , note: b`},
 			wantAfter: "Tail",
+		},
+		{
+			name:     "two_embedded_tokens_with_newline_and_colon_stay_single_value",
+			input:    "call:say{text:<|\"|>a <|\"|>\nnote: b<|\"|>c<|\"|>}",
+			wantName: "say",
+			wantArgs: map[string]string{"text": "a <|\"|>\nnote: b<|\"|>c"},
+		},
+		{
+			name:     "two_embedded_tokens_with_space_comma_and_colon_stay_single_value",
+			input:    `call:say{text:<|"|>a <|"|> , note: b<|"|>c<|"|>}`,
+			wantName: "say",
+			wantArgs: map[string]string{"text": `a <|"|> , note: b<|"|>c`},
+		},
+		{
+			name:     "two_embedded_tokens_with_comma_after_bare_word_stay_single_value",
+			input:    `call:say{text:<|"|>a <|"|> , note: b, <|"|>c<|"|>}`,
+			wantName: "say",
+			wantArgs: map[string]string{"text": `a <|"|> , note: b, <|"|>c`},
+		},
+		{
+			name:     "two_embedded_tokens_after_json_quote_stay_single_value",
+			input:    `call:say{text:<|"|>a <|"|> , note: "hi" <|"|>c<|"|>}`,
+			wantName: "say",
+			wantArgs: map[string]string{"text": `a <|"|> , note: "hi" <|"|>c`},
 		},
 	}
 
@@ -757,6 +805,8 @@ func FuzzParseGemmaToolCalls(f *testing.F) {
 	f.Add(`call:say{text:<|"|>he said <|"|> "hi" ok<|"|>}Tail`)
 	f.Add(`call:say{text:<|"|>a <|"|> , b<|"|>}Tail`)
 	f.Add(`call:say{text:<|"|>x <|"|> note: y<|"|>}Tail`)
+	f.Add("call:say{text:<|\"|>a <|\"|>\nnote: b<|\"|>c<|\"|>}")
+	f.Add(`call:say{text:<|"|>a <|"|> , note: b<|"|>c<|"|>}`)
 	f.Add(`call:say{text:it's a "} test", n:1}Tail`)
 	f.Fuzz(func(t *testing.T, s string) {
 		parseGemmaToolCalls(s)
