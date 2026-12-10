@@ -323,10 +323,85 @@ func findGemmaBraceEnd(s string) int {
 	return -1
 }
 
+// gemmaArgKeyValueStart reports whether s starts with a Gemma argument key
+// (bare `word:` or JSON `"key":`) and returns the index immediately after the
+// colon, or -1 if s does not begin with a key.
+func gemmaArgKeyValueStart(s string) int {
+	if loc := gemmaKeyStartRE.FindStringIndex(s); loc != nil {
+		return loc[1]
+	}
+	if len(s) > 0 && s[0] == '"' {
+		if end := findJSONStringEnd(s, 0); end > 1 && end+1 < len(s) && s[end+1] == ':' {
+			return end + 2
+		}
+	}
+	return -1
+}
+
+// canCloseGemmaQuoteAfterWhitespace reports whether a candidate closing Gemma
+// quote token followed by ASCII whitespace actually ends the current argument
+// value rather than appearing embedded inside the string content.
+//
+// It accepts whitespace followed by:
+//   - end of string (or closing `}` / `]` with an even remaining token count),
+//   - a comma before end/closing delimiter or before a valid next argument key,
+//   - a newline before a valid next argument key (pretty-printed comma-less args).
+//
+// When a next argument key follows, an even remaining count of `token` (or a
+// next value that itself opens with `token`, e.g. a truncated second argument)
+// distinguishes a real argument boundary from an embedded quote token inside a
+// single value (such as `call:say{text:<|"|>a <|"|> , b<|"|>}`).
+func canCloseGemmaQuoteAfterWhitespace(s, token string, afterQuote int) bool {
+	next := afterQuote
+	sawNewline := false
+	for next < len(s) && isGemmaWhitespace(s[next]) {
+		if s[next] == '\n' || s[next] == '\r' {
+			sawNewline = true
+		}
+		next++
+	}
+	rest := s[next:]
+	if len(rest) == 0 {
+		return true
+	}
+	if rest[0] == '}' || rest[0] == ']' {
+		return strings.Count(s[afterQuote:], token)%2 == 0
+	}
+
+	var keyCand string
+	switch {
+	case rest[0] == ',':
+		j := 1
+		for j < len(rest) && isGemmaWhitespace(rest[j]) {
+			j++
+		}
+		afterComma := rest[j:]
+		if len(afterComma) == 0 || afterComma[0] == '}' || afterComma[0] == ']' {
+			return strings.Count(s[afterQuote:], token)%2 == 0
+		}
+		keyCand = afterComma
+	case sawNewline:
+		keyCand = rest
+	default:
+		return false
+	}
+
+	valIdx := gemmaArgKeyValueStart(keyCand)
+	if valIdx == -1 {
+		return false
+	}
+	if strings.Count(s[afterQuote:], token)%2 == 0 {
+		return true
+	}
+	val := strings.TrimLeft(keyCand[valIdx:], " \t\r\n")
+	return strings.HasPrefix(val, token)
+}
+
 // findClosingGemmaQuote finds the position of the closing quote token that
 // ends a value. For nested structures containing their own tokens, the correct
 // closing token is the one followed by a structural character (comma, closing
-// brace/bracket, or double-quote for JSON transition) or end of string.
+// brace/bracket, or double-quote for JSON transition), a bare next key,
+// valid whitespace-separated argument boundary, or end of string.
 func findClosingGemmaQuote(s, token string) int {
 	searchFrom := 0
 
@@ -355,6 +430,12 @@ func findClosingGemmaQuote(s, token string) int {
 		// the comma separator between arguments, e.g.
 		//   command:<|"|>slowlook<|"|>angle:135
 		if gemmaKeyStartRE.MatchString(s[afterQuote:]) {
+			return pos
+		}
+
+		// Accept whitespace before end/delimiter, before a comma + next key,
+		// or across a newline before the next key in pretty-printed calls.
+		if isGemmaWhitespace(s[afterQuote]) && canCloseGemmaQuoteAfterWhitespace(s, token, afterQuote) {
 			return pos
 		}
 
