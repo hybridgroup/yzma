@@ -127,11 +127,74 @@ func TestParseGLMToolCalls_OutOfOrderTags(t *testing.T) {
 	}
 }
 
+func TestParseGLMToolCalls_MultilineArgValue(t *testing.T) {
+	response := "write_file<arg_key>path</arg_key><arg_value>main.go</arg_value>" +
+		"<arg_key>content</arg_key><arg_value>package main\n\nfunc main() {}\n</arg_value>"
+
+	calls := ParseToolCalls(response)
+
+	if len(calls) != 1 {
+		t.Fatalf("expected 1 call, got %d (%+v)", len(calls), calls)
+	}
+	want := map[string]string{
+		"path":    "main.go",
+		"content": "package main\n\nfunc main() {}\n",
+	}
+	if calls[0].Function.Name != "write_file" {
+		t.Errorf("name: got %q, want %q", calls[0].Function.Name, "write_file")
+	}
+	if !maps.Equal(calls[0].Function.Arguments, want) {
+		t.Errorf("arguments: got %#v, want %#v", calls[0].Function.Arguments, want)
+	}
+}
+
+func TestParseGLMToolCalls_MultilineValueFollowedByMoreArgsAndCalls(t *testing.T) {
+	response := "write_file<arg_key>body</arg_key><arg_value>line 1\nline 2</arg_value>" +
+		"<arg_key>mode</arg_key><arg_value>0644</arg_value>\n" +
+		"get_time<arg_key>timezone</arg_key><arg_value>UTC</arg_value>"
+
+	calls := ParseToolCalls(response)
+
+	if len(calls) != 2 {
+		t.Fatalf("expected 2 calls, got %d (%+v)", len(calls), calls)
+	}
+	wantFirst := map[string]string{"body": "line 1\nline 2", "mode": "0644"}
+	if calls[0].Function.Name != "write_file" || !maps.Equal(calls[0].Function.Arguments, wantFirst) {
+		t.Errorf("call[0]: got %+v, want write_file %v", calls[0], wantFirst)
+	}
+	wantSecond := map[string]string{"timezone": "UTC"}
+	if calls[1].Function.Name != "get_time" || !maps.Equal(calls[1].Function.Arguments, wantSecond) {
+		t.Errorf("call[1]: got %+v, want get_time %v", calls[1], wantSecond)
+	}
+}
+
+func TestParseGLMToolCalls_ContinuationArgLines(t *testing.T) {
+	response := "write_file<arg_key>path</arg_key><arg_value>main.go</arg_value>\n" +
+		"<arg_key>content</arg_key><arg_value>line 1\nline 2</arg_value>\n" +
+		"get_time<arg_key>timezone</arg_key><arg_value>UTC</arg_value>"
+
+	calls := ParseToolCalls(response)
+
+	if len(calls) != 2 {
+		t.Fatalf("expected 2 calls, got %d (%+v)", len(calls), calls)
+	}
+	wantFirst := map[string]string{"path": "main.go", "content": "line 1\nline 2"}
+	if calls[0].Function.Name != "write_file" || !maps.Equal(calls[0].Function.Arguments, wantFirst) {
+		t.Errorf("call[0]: got %+v, want write_file %v", calls[0], wantFirst)
+	}
+	wantSecond := map[string]string{"timezone": "UTC"}
+	if calls[1].Function.Name != "get_time" || !maps.Equal(calls[1].Function.Arguments, wantSecond) {
+		t.Errorf("call[1]: got %+v, want get_time %v", calls[1], wantSecond)
+	}
+}
+
 func FuzzParseGLMToolCalls(f *testing.F) {
 	f.Add("get_weather<arg_key>location</arg_key><arg_value>NYC</arg_value>")
 	f.Add("f<arg_key>a</arg_key><arg_value>1</arg_value></arg_key><arg_key>b</arg_key>")
 	f.Add("f<arg_key>a</arg_key></arg_value><arg_value>1</arg_value>")
+	f.Add("write_file<arg_key>body</arg_key><arg_value>line 1\nline 2</arg_value>\nDone.")
 	f.Fuzz(func(t *testing.T, s string) {
 		parseGLMToolCalls(s)
+		stripGLMToolCallLines(s)
 	})
 }
