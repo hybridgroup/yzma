@@ -177,3 +177,98 @@ func TestParseLFMToolCalls_PrettyJSONArray(t *testing.T) {
 		t.Errorf("call[1]: got %+v", calls[1])
 	}
 }
+
+func TestParseLFMToolCalls_MultilineAndTupleArgs(t *testing.T) {
+	response := "<|tool_call_start|>[\n" +
+		"  write_file(\n" +
+		"    path=\n" +
+		"      \"notes.txt\",\n" +
+		"    content=\n" +
+		"      \"hello, world)\",\n" +
+		"    coords=(10, 20),\n" +
+		"    nested=[1, (2, 3)],\n" +
+		"    limit=5\n" +
+		"  )\n" +
+		"]<|tool_call_end|>"
+
+	calls := ParseToolCalls(response)
+	if len(calls) != 1 {
+		t.Fatalf("expected 1 call, got %d (%+v)", len(calls), calls)
+	}
+	want := map[string]string{
+		"path":    "notes.txt",
+		"content": "hello, world)",
+		"coords":  "(10, 20)",
+		"nested":  "[1, (2, 3)]",
+		"limit":   "5",
+	}
+	args := calls[0].Function.Arguments
+	if len(args) != len(want) {
+		t.Fatalf("got %d args (%+v), want %d (%+v)", len(args), args, len(want), want)
+	}
+	for k, v := range want {
+		if args[k] != v {
+			t.Errorf("%s: got %q, want %q", k, args[k], v)
+		}
+	}
+}
+
+func TestParseLFMToolCalls_TripleQuotedStrings(t *testing.T) {
+	response := `<|tool_call_start|>[run_code(code="""def f():
+    return "hi, )"
+""", note='''it's ''ok'' here''', empty="", triple_empty="""""", meta={"snippet": """a}b"""})]<|tool_call_end|>`
+
+	calls := ParseToolCalls(response)
+	if len(calls) != 1 {
+		t.Fatalf("expected 1 call, got %d (%+v)", len(calls), calls)
+	}
+	want := map[string]string{
+		"code":         "def f():\n    return \"hi, )\"\n",
+		"note":         "it's ''ok'' here",
+		"empty":        "",
+		"triple_empty": "",
+		"meta":         `{"snippet": """a}b"""}`,
+	}
+	args := calls[0].Function.Arguments
+	if len(args) != len(want) {
+		t.Fatalf("got %d args (%+v), want %d (%+v)", len(args), args, len(want), want)
+	}
+	for k, v := range want {
+		if args[k] != v {
+			t.Errorf("%s: got %q, want %q", k, args[k], v)
+		}
+	}
+}
+
+func TestParseLFMToolCalls_PositionalArgDoesNotSwallowNextCall(t *testing.T) {
+	response := `<|tool_call_start|>[a("hi"), b("hi=1"), c(x="2"), d("pos", y=3)]<|tool_call_end|>`
+
+	calls := ParseToolCalls(response)
+	if len(calls) != 4 {
+		t.Fatalf("expected 4 calls, got %d (%+v)", len(calls), calls)
+	}
+	if calls[0].Function.Name != "a" || len(calls[0].Function.Arguments) != 0 {
+		t.Errorf("call[0]: got %+v, want a()", calls[0])
+	}
+	if calls[1].Function.Name != "b" || len(calls[1].Function.Arguments) != 0 {
+		t.Errorf("call[1]: got %+v, want b()", calls[1])
+	}
+	if calls[2].Function.Name != "c" || calls[2].Function.Arguments["x"] != "2" {
+		t.Errorf("call[2]: got %+v, want c(x=2)", calls[2])
+	}
+	if calls[3].Function.Name != "d" || calls[3].Function.Arguments["y"] != "3" || len(calls[3].Function.Arguments) != 1 {
+		t.Errorf("call[3]: got %+v, want d(y=3)", calls[3])
+	}
+}
+
+func TestParseLFMToolCalls_TruncatedJSONArray(t *testing.T) {
+	response := `<|tool_call_start|>[{"name": "get_weather", "arguments": {"location": "NYC"}}`
+
+	calls := ParseToolCalls(response)
+	if len(calls) != 1 {
+		t.Fatalf("expected 1 call, got %d (%+v)", len(calls), calls)
+	}
+	if calls[0].Function.Name != "get_weather" || calls[0].Function.Arguments["location"] != "NYC" {
+		t.Errorf("got %+v, want get_weather(location=NYC)", calls[0])
+	}
+}
