@@ -65,7 +65,10 @@ func parseLFMJSONToolCalls(block string) []ToolCall {
 	if strings.HasPrefix(block, "[") {
 		objects = nil
 		if err := json.Unmarshal([]byte(block), &objects); err != nil {
-			return nil
+			repaired := repairJSON(block)
+			if repaired == block || json.Unmarshal([]byte(repaired), &objects) != nil {
+				return nil
+			}
 		}
 	}
 	var calls []ToolCall
@@ -80,8 +83,10 @@ func parseLFMJSONToolCalls(block string) []ToolCall {
 // parseLFMPythonToolCalls parses a list such as [a(x="1", y=2), b()].
 func parseLFMPythonToolCalls(block string) []ToolCall {
 	s := strings.TrimSpace(block)
-	s = strings.TrimPrefix(s, "[")
-	s = strings.TrimSuffix(s, "]")
+	if strings.HasPrefix(s, "[") {
+		s = s[1:]
+		s = strings.TrimSuffix(s, "]")
+	}
 
 	var calls []ToolCall
 	for {
@@ -116,15 +121,57 @@ func parsePythonArgs(s string) (map[string]string, string) {
 		if s[0] == ')' {
 			return args, s[1:]
 		}
-		eq := strings.Index(s, "=")
-		if eq == -1 {
+		sepIdx, sep := findPythonArgSeparator(s)
+		if sepIdx == -1 {
 			return args, ""
 		}
-		key := strings.TrimSpace(s[:eq])
-		value, n := parsePythonValue(strings.TrimLeft(s[eq+1:], " \t"))
-		args[key] = value
-		s = strings.TrimLeft(s[eq+1:], " \t")[n:]
+		if sep == ')' {
+			return args, s[sepIdx+1:]
+		}
+		if sep == ',' {
+			s = s[sepIdx+1:]
+			continue
+		}
+		key := strings.TrimSpace(s[:sepIdx])
+		valInput := strings.TrimLeft(s[sepIdx+1:], " \t\r\n")
+		value, n := parsePythonValue(valInput)
+		if key != "" {
+			args[key] = value
+		}
+		s = valInput[n:]
 	}
+}
+
+// findPythonArgSeparator scans s for the next top-level '=', ',', or ')'
+// outside quoted strings and nested (), [], or {} literals.
+func findPythonArgSeparator(s string) (int, byte) {
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '"' || c == '\'' {
+			_, n := parsePythonString(s[i:])
+			i += n - 1
+			continue
+		}
+		switch c {
+		case '(', '[', '{':
+			depth++
+		case ']', '}':
+			if depth > 0 {
+				depth--
+			}
+		case ')':
+			if depth == 0 {
+				return i, ')'
+			}
+			depth--
+		case '=', ',':
+			if depth == 0 {
+				return i, c
+			}
+		}
+	}
+	return -1, 0
 }
 
 // parsePythonValue reads one Python literal from the start of s and returns it as a string
@@ -136,25 +183,19 @@ func parsePythonValue(s string) (string, int) {
 	switch s[0] {
 	case '"', '\'':
 		return parsePythonString(s)
-	case '[', '{':
+	case '[', '{', '(':
 		depth := 0
-		var quote byte
 		for i := 0; i < len(s); i++ {
 			c := s[i]
-			if quote != 0 {
-				if c == '\\' {
-					i++
-				} else if c == quote {
-					quote = 0
-				}
+			if c == '"' || c == '\'' {
+				_, n := parsePythonString(s[i:])
+				i += n - 1
 				continue
 			}
 			switch c {
-			case '"', '\'':
-				quote = c
-			case '[', '{':
+			case '[', '{', '(':
 				depth++
-			case ']', '}':
+			case ']', '}', ')':
 				depth--
 			}
 			if depth == 0 {
@@ -179,15 +220,22 @@ func parsePythonValue(s string) (string, int) {
 	return v, n
 }
 
-// parsePythonString reads a quoted Python string from the start of s.
+// parsePythonString reads a single-, double-, or triple-quoted Python string from the start of s.
 func parsePythonString(s string) (string, int) {
 	quote := s[0]
+	triple := len(s) >= 3 && s[1] == quote && s[2] == quote
+	start := 1
+	if triple {
+		start = 3
+	}
 	var b strings.Builder
-	for i := 1; i < len(s); i++ {
+	for i := start; i < len(s); i++ {
 		c := s[i]
 		switch {
-		case c == quote:
+		case !triple && c == quote:
 			return b.String(), i + 1
+		case triple && c == quote && i+2 < len(s) && s[i+1] == quote && s[i+2] == quote:
+			return b.String(), i + 3
 		case c == '\\' && i+1 < len(s):
 			i++
 			switch s[i] {
