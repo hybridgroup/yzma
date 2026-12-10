@@ -520,3 +520,79 @@ func TestParseGemmaToolCalls_WhitespaceAfterClosingGemmaQuote(t *testing.T) {
 		})
 	}
 }
+
+func TestParseGemmaToolCalls_EmbeddedQuoteTokensFollowedBySpace(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		wantText string
+	}{
+		{
+			name:     "embedded_token_before_space_and_quote",
+			input:    `call:say{text:<|"|>he said <|"|> "hi" ok<|"|>}`,
+			wantText: `he said <|"|> "hi" ok`,
+		},
+		{
+			name:     "embedded_token_before_space_and_comma",
+			input:    `call:say{text:<|"|>a <|"|> , b<|"|>}`,
+			wantText: `a <|"|> , b`,
+		},
+		{
+			name:     "embedded_token_before_space_and_word_colon",
+			input:    `call:say{text:<|"|>x <|"|> note: y<|"|>}`,
+			wantText: `x <|"|> note: y`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := ParseToolCalls(tc.input)
+			if len(calls) != 1 {
+				t.Fatalf("expected 1 call, got %d: %+v", len(calls), calls)
+			}
+			if len(calls[0].Function.Arguments) != 1 {
+				t.Fatalf("expected 1 argument, got %d: %+v", len(calls[0].Function.Arguments), calls[0].Function.Arguments)
+			}
+			if calls[0].Function.Arguments["text"] != tc.wantText {
+				t.Errorf("text: got %q, want %q", calls[0].Function.Arguments["text"], tc.wantText)
+			}
+		})
+	}
+}
+
+func TestParseGemmaToolCalls_UnclosedStrayQuoteInUnquotedValue(t *testing.T) {
+	tests := []struct {
+		name      string
+		input     string
+		wantStrip string
+	}{
+		{
+			name:      "no_later_quote",
+			input:     `call:say{text:<|"|>ok<|"|>, note:say "hi}Tail`,
+			wantStrip: "Tail",
+		},
+		{
+			name:      "later_quote_in_tail",
+			input:     `call:say{text:<|"|>ok<|"|>, note:say "hi}Tail "later"`,
+			wantStrip: `Tail "later"`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := ParseToolCalls(tc.input)
+			if len(calls) != 1 {
+				t.Fatalf("expected 1 call, got %d: %+v", len(calls), calls)
+			}
+			if calls[0].Function.Arguments["text"] != "ok" {
+				t.Errorf("text: got %q, want %q", calls[0].Function.Arguments["text"], "ok")
+			}
+			if calls[0].Function.Arguments["note"] != `say "hi` {
+				t.Errorf("note: got %q, want %q", calls[0].Function.Arguments["note"], `say "hi`)
+			}
+			if got := StripMarkup(tc.input); got != tc.wantStrip {
+				t.Errorf("StripMarkup: got %q, want %q", got, tc.wantStrip)
+			}
+		})
+	}
+}

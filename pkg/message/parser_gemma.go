@@ -173,12 +173,63 @@ func stripGemmaCallBlocks(s string) string {
 	return s
 }
 
-// isGemmaQuoteBoundary reports whether b can immediately precede a JSON
-// double-quoted key or value inside a Gemma call argument block. Requiring a
-// boundary keeps bare values like 5" from being misread as opening a JSON string.
-func isGemmaQuoteBoundary(b byte) bool {
-	switch b {
-	case '{', '[', ',', ':', ' ', '\t', '\n', '\r':
+// findPlainBraceEnd finds the matching closing brace for the opening brace at
+// position 0 using simple brace depth counting without quote awareness. Used
+// as a fallback in TextAfterToolCalls when quote-aware matching returns -1.
+func findPlainBraceEnd(s string) int {
+	if len(s) == 0 || s[0] != '{' {
+		return -1
+	}
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// findJSONStringEnd scans from an opening '"' at openIdx and returns the index
+// of its matching unescaped closing '"', or -1 if no closing quote exists.
+func findJSONStringEnd(s string, openIdx int) int {
+	i := openIdx + 1
+	for i < len(s) {
+		if s[i] == '\\' {
+			i += 2 // skip escaped character
+			continue
+		}
+		if s[i] == '"' {
+			return i
+		}
+		i++
+	}
+	return -1
+}
+
+// isGemmaWhitespace reports whether b is ASCII whitespace inside a Gemma call.
+func isGemmaWhitespace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r'
+}
+
+// isStructuralQuoteStart reports whether the '"' at idx begins a JSON-quoted
+// key or value — i.e. the nearest preceding non-whitespace byte is a structural
+// delimiter ({, [, ,, or :).
+func isStructuralQuoteStart(s string, idx int) bool {
+	j := idx - 1
+	for j >= 0 && isGemmaWhitespace(s[j]) {
+		j--
+	}
+	if j < 0 {
+		return false
+	}
+	switch s[j] {
+	case '{', '[', ',', ':':
 		return true
 	}
 	return false
@@ -190,11 +241,16 @@ func isGemmaQuoteBoundary(b byte) bool {
 // content like `board[move-1] != 0 {` doesn't break the match.
 //
 // Two quoting modes are supported, including mixed within the same response:
-//   - Gemma quote tokens (<|"|>, <">, or <|>): checked first and paired as
-//     open/close delimiters; everything between them (including standard " and
-//     braces) is skipped.
-//   - Standard JSON " quotes: handled when encountered outside a Gemma quote
-//     span at a key/value boundary.
+//   - Gemma quote tokens from gemmaQuoteTokens (<|"|>, <">, and Gemma 3
+//     gemmaBarePipeToken <|>): checked first and paired using
+//     findClosingGemmaQuote so embedded tokens inside a value do not close
+//     the span early; everything inside (including standard " and braces) is
+//     skipped.
+//   - Standard JSON " quotes: handled outside a Gemma quote span at structural
+//     key/value boundaries, or as a closed whitespace-delimited quoted phrase
+//     inside an unquoted value when a closing brace still follows. Unclosed
+//     stray quotes (e.g. note:say "hi}Tail) are not allowed to swallow the
+//     closing brace.
 func findGemmaBraceEnd(s string) int {
 	if len(s) == 0 || s[0] != '{' {
 		return -1
@@ -203,17 +259,16 @@ func findGemmaBraceEnd(s string) int {
 	depth := 0
 	i := 0
 	for i < len(s) {
-		// Pair any Gemma quote token — skip everything between open and close.
+		// Pair any Gemma quote token — skip everything between open and its
+		// structural closing delimiter.
 		skipped := false
 		for _, tok := range gemmaQuoteTokens {
 			if strings.HasPrefix(s[i:], tok) {
 				i += len(tok)
-				for i < len(s) {
-					if strings.HasPrefix(s[i:], tok) {
-						i += len(tok)
-						break
-					}
-					i++
+				if endQuote := findClosingGemmaQuote(s[i:], tok); endQuote >= 0 {
+					i += endQuote + len(tok)
+				} else {
+					i = len(s)
 				}
 				skipped = true
 				break
@@ -223,22 +278,25 @@ func findGemmaBraceEnd(s string) int {
 			continue
 		}
 
-		// Skip standard JSON quoted strings when encountered at a key/value
-		// boundary outside a Gemma quote span.
-		if s[i] == '"' && i > 0 && isGemmaQuoteBoundary(s[i-1]) {
-			i++
-			for i < len(s) {
-				if s[i] == '\\' {
-					i += 2 // skip escaped character
+		// Skip standard JSON quoted strings outside a Gemma quote span.
+		// At structural boundaries ({, [, ,, : with optional whitespace) skip
+		// any closed JSON string; after whitespace inside an unquoted value
+		// (e.g. text:it's a "} test", n:1}) only skip when a closing '"' is
+		// followed by a remaining '}' so a stray quote (e.g. note:say "hi}Tail)
+		// cannot swallow the call's closing brace.
+		if s[i] == '"' && i > 0 {
+			if isStructuralQuoteStart(s, i) {
+				if closeIdx := findJSONStringEnd(s, i); closeIdx >= 0 {
+					i = closeIdx + 1
 					continue
 				}
-				if s[i] == '"' {
-					i++
-					break
+			} else if isGemmaWhitespace(s[i-1]) {
+				if closeIdx := findJSONStringEnd(s, i); closeIdx >= 0 &&
+					strings.IndexByte(s[closeIdx+1:], '}') >= 0 {
+					i = closeIdx + 1
+					continue
 				}
-				i++
 			}
-			continue
 		}
 
 		switch s[i] {
@@ -256,40 +314,50 @@ func findGemmaBraceEnd(s string) int {
 	return -1
 }
 
+// isGemmaClosingFollow reports whether rest begins with a structural token
+// that can follow a closing Gemma quote delimiter (comma, closing brace or
+// bracket, double-quote for mixed JSON transition, or bare key: start).
+func isGemmaClosingFollow(rest string) bool {
+	if len(rest) == 0 {
+		return true
+	}
+	switch rest[0] {
+	case ',', '}', ']', '"':
+		return true
+	}
+	return gemmaKeyStartRE.MatchString(rest)
+}
+
 // findClosingGemmaQuote finds the position of the closing quote token that
 // ends a value. For nested structures containing their own tokens, the correct
-// closing token is the one followed by a structural character (comma, closing
-// brace/bracket, or double-quote for JSON transition) or end of string.
+// closing token is the one immediately followed by a structural character
+// (comma, closing brace/bracket, double-quote for JSON transition, or bare
+// word+colon) or end of string. Only when no immediately delimited closing
+// token exists does it fall back to a token separated from its structural
+// follower by whitespace, so embedded tokens like `<|"|> "hi"` or `<|"|> , b`
+// inside a properly closed value do not terminate it early.
 func findClosingGemmaQuote(s, token string) int {
 	searchFrom := 0
+	whitespaceFallback := -1
 
 	for {
 		idx := strings.Index(s[searchFrom:], token)
 		if idx == -1 {
-			return -1
+			return whitespaceFallback
 		}
 
 		pos := searchFrom + idx
 		afterQuote := pos + len(token)
 
-		trimmed := strings.TrimLeft(s[afterQuote:], " \t\r\n")
-		if len(trimmed) == 0 {
+		if isGemmaClosingFollow(s[afterQuote:]) {
 			return pos
 		}
 
-		// Closing token if followed (ignoring whitespace) by a structural character.
-		// Accept double-quote as a valid transition character since the
-		// model may mix Gemma format with standard JSON mid-output.
-		switch trimmed[0] {
-		case ',', '}', ']', '"':
-			return pos
-		}
-
-		// Also accept when followed by a bare word+colon: Gemma sometimes omits
-		// the comma separator between arguments, e.g.
-		//   command:<|"|>slowlook<|"|>angle:135
-		if gemmaKeyStartRE.MatchString(trimmed) {
-			return pos
+		if whitespaceFallback == -1 {
+			trimmed := strings.TrimLeft(s[afterQuote:], " \t\r\n")
+			if isGemmaClosingFollow(trimmed) {
+				whitespaceFallback = pos
+			}
 		}
 
 		searchFrom = afterQuote
@@ -336,7 +404,8 @@ func findClosingStandardQuote(s string) int {
 }
 
 // parseGemmaArgs parses the key-value pairs inside a Gemma4 tool call argument
-// block. Values are delimited by <|"|> or <"> tokens (acting as quotes).
+// block. Values may be delimited by any token in gemmaQuoteTokens (<|"|>, <">,
+// or Gemma 3 gemmaBarePipeToken <|>) or standard JSON double quotes.
 // Format: key1:<|"|>value1<|"|>, key2:<|"|>value2<|"|>
 func parseGemmaArgs(raw string) map[string]string {
 	args := make(map[string]string)
