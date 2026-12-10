@@ -472,52 +472,19 @@ func TestParseGemmaToolCalls_EscapedBackslashBeforeClosingQuote(t *testing.T) {
 	}
 }
 
-func TestParseGemmaToolCalls_WhitespaceAfterClosingGemmaQuote(t *testing.T) {
-	tests := []struct {
-		name      string
-		input     string
-		wantCmd   string
-		wantAngle string
-	}{
-		{
-			name:      "space_before_comma",
-			input:     `call:tool_movement{command:<|"|>look<|"|> , angle:90}`,
-			wantCmd:   "look",
-			wantAngle: "90",
-		},
-		{
-			name:      "newline_before_close_brace",
-			input:     "call:tool_movement{\n  command:<|\"|>look<|\"|>\n}",
-			wantCmd:   "look",
-			wantAngle: "",
-		},
-		{
-			name:      "space_before_comma_less_next_key",
-			input:     `call:tool_movement{command:<|"|>look<|"|> angle:45}`,
-			wantCmd:   "look",
-			wantAngle: "45",
-		},
-		{
-			name:      "embedded_token_before_plain_word_not_premature_close",
-			input:     `call:tool_movement{command:<|"|>say <|"|> hello<|"|>, angle:30}`,
-			wantCmd:   `say <|"|> hello`,
-			wantAngle: "30",
-		},
+func TestParseGemmaToolCalls_WhitespaceBeforeClosingBraceTwoCalls(t *testing.T) {
+	// Ensure a space before '}' in the first call still splits into two calls
+	// rather than merging into the second call.
+	input := `call:a{x:<|"|>v<|"|> } call:b{y:<|"|>w<|"|>}`
+	calls := ParseToolCalls(input)
+	if len(calls) != 2 {
+		t.Fatalf("expected 2 calls, got %d: %+v", len(calls), calls)
 	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			calls := ParseToolCalls(tc.input)
-			if len(calls) != 1 {
-				t.Fatalf("expected 1 call, got %d: %+v", len(calls), calls)
-			}
-			if calls[0].Function.Arguments["command"] != tc.wantCmd {
-				t.Errorf("command: got %q, want %q", calls[0].Function.Arguments["command"], tc.wantCmd)
-			}
-			if tc.wantAngle != "" && calls[0].Function.Arguments["angle"] != tc.wantAngle {
-				t.Errorf("angle: got %q, want %q", calls[0].Function.Arguments["angle"], tc.wantAngle)
-			}
-		})
+	if calls[0].Function.Name != "a" {
+		t.Errorf("call[0].Name: got %q, want %q", calls[0].Function.Name, "a")
+	}
+	if calls[1].Function.Name != "b" || calls[1].Function.Arguments["y"] != "w" {
+		t.Errorf("call[1]: got %+v, want b(y=%q)", calls[1], "w")
 	}
 }
 

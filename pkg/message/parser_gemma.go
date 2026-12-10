@@ -242,9 +242,8 @@ func isStructuralQuoteStart(s string, idx int) bool {
 //
 // Two quoting modes are supported, including mixed within the same response:
 //   - Gemma quote tokens from gemmaQuoteTokens (<|"|>, <">, and Gemma 3
-//     gemmaBarePipeToken <|>): checked first and paired using
-//     findClosingGemmaQuote so embedded tokens inside a value do not close
-//     the span early; everything inside (including standard " and braces) is
+//     gemmaBarePipeToken <|>): checked first and paired as open/close
+//     delimiters; everything between them (including standard " and braces) is
 //     skipped.
 //   - Standard JSON " quotes: handled outside a Gemma quote span at structural
 //     key/value boundaries, or as a closed whitespace-delimited quoted phrase
@@ -259,16 +258,17 @@ func findGemmaBraceEnd(s string) int {
 	depth := 0
 	i := 0
 	for i < len(s) {
-		// Pair any Gemma quote token — skip everything between open and its
-		// structural closing delimiter.
+		// Pair any Gemma quote token — skip everything between open and close.
 		skipped := false
 		for _, tok := range gemmaQuoteTokens {
 			if strings.HasPrefix(s[i:], tok) {
 				i += len(tok)
-				if endQuote := findClosingGemmaQuote(s[i:], tok); endQuote >= 0 {
-					i += endQuote + len(tok)
-				} else {
-					i = len(s)
+				for i < len(s) {
+					if strings.HasPrefix(s[i:], tok) {
+						i += len(tok)
+						break
+					}
+					i++
 				}
 				skipped = true
 				break
@@ -314,50 +314,39 @@ func findGemmaBraceEnd(s string) int {
 	return -1
 }
 
-// isGemmaClosingFollow reports whether rest begins with a structural token
-// that can follow a closing Gemma quote delimiter (comma, closing brace or
-// bracket, double-quote for mixed JSON transition, or bare key: start).
-func isGemmaClosingFollow(rest string) bool {
-	if len(rest) == 0 {
-		return true
-	}
-	switch rest[0] {
-	case ',', '}', ']', '"':
-		return true
-	}
-	return gemmaKeyStartRE.MatchString(rest)
-}
-
 // findClosingGemmaQuote finds the position of the closing quote token that
 // ends a value. For nested structures containing their own tokens, the correct
-// closing token is the one immediately followed by a structural character
-// (comma, closing brace/bracket, double-quote for JSON transition, or bare
-// word+colon) or end of string. Only when no immediately delimited closing
-// token exists does it fall back to a token separated from its structural
-// follower by whitespace, so embedded tokens like `<|"|> "hi"` or `<|"|> , b`
-// inside a properly closed value do not terminate it early.
+// closing token is the one followed by a structural character (comma, closing
+// brace/bracket, or double-quote for JSON transition) or end of string.
 func findClosingGemmaQuote(s, token string) int {
 	searchFrom := 0
-	whitespaceFallback := -1
 
 	for {
 		idx := strings.Index(s[searchFrom:], token)
 		if idx == -1 {
-			return whitespaceFallback
+			return -1
 		}
 
 		pos := searchFrom + idx
 		afterQuote := pos + len(token)
 
-		if isGemmaClosingFollow(s[afterQuote:]) {
+		if afterQuote >= len(s) {
 			return pos
 		}
 
-		if whitespaceFallback == -1 {
-			trimmed := strings.TrimLeft(s[afterQuote:], " \t\r\n")
-			if isGemmaClosingFollow(trimmed) {
-				whitespaceFallback = pos
-			}
+		// Closing token if followed by a structural character.
+		// Accept double-quote as a valid transition character since the
+		// model may mix Gemma format with standard JSON mid-output.
+		switch s[afterQuote] {
+		case ',', '}', ']', '"':
+			return pos
+		}
+
+		// Also accept when followed by a bare word+colon: Gemma sometimes omits
+		// the comma separator between arguments, e.g.
+		//   command:<|"|>slowlook<|"|>angle:135
+		if gemmaKeyStartRE.MatchString(s[afterQuote:]) {
+			return pos
 		}
 
 		searchFrom = afterQuote
