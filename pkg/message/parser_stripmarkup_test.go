@@ -154,6 +154,53 @@ func TestStripMarkup_Mistral_OnlyToolCall(t *testing.T) {
 	}
 }
 
+func TestStripMarkup_Mistral_ClosingBracketAndMalformedBlocks(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "single_with_closing_bracket",
+			in:   `[TOOL_CALLS]get_weather[ARGS]{"location": "NYC"}[/TOOL_CALLS]The weather is nice.`,
+			want: "The weather is nice.",
+		},
+		{
+			name: "newline_before_closing_bracket",
+			in:   "[TOOL_CALLS]get_weather[ARGS]{\"location\": \"NYC\"}\n[/TOOL_CALLS]\nThe weather is nice.",
+			want: "The weather is nice.",
+		},
+		{
+			name: "multiple_calls_with_shared_closing_bracket",
+			in:   `[TOOL_CALLS]get_weather[ARGS]{"location": "NYC"}[TOOL_CALLS]get_time[ARGS]{"tz": "UTC"}[/TOOL_CALLS]Done.`,
+			want: "Done.",
+		},
+		{
+			name: "truncated_args_before_closing_bracket_preserves_trailing_text",
+			in:   `[TOOL_CALLS]get_weather[ARGS]{"location": "NYC"[/TOOL_CALLS]The weather is nice.`,
+			want: "The weather is nice.",
+		},
+		{
+			name: "malformed_block_closed_by_closing_bracket",
+			in:   `[TOOL_CALLS]broken[/TOOL_CALLS]The weather is nice.`,
+			want: "The weather is nice.",
+		},
+		{
+			name: "truncated_first_call_before_second_call_preserves_trailing_text",
+			in:   `Before. [TOOL_CALLS]get_weather[ARGS]{"location": "NYC"[TOOL_CALLS]get_time[ARGS]{"tz": "UTC"} After.`,
+			want: "Before.  After.",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := StripMarkup(tc.in); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // ---- StripMarkup: plain text passthrough ----
 
 func TestStripMarkup_PlainText(t *testing.T) {

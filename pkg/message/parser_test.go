@@ -302,6 +302,58 @@ func TestTextAfterToolCalls_Qwen(t *testing.T) {
 	}
 }
 
+func TestTextAfterToolCalls_Mistral(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{
+			name:  "standard_without_closing_bracket",
+			input: "Thinking...\n[TOOL_CALLS]get_weather[ARGS]{\"location\": \"NYC\"}\nThe weather is nice.",
+			want:  "The weather is nice.",
+		},
+		{
+			name:  "multiple_calls_without_closing_bracket",
+			input: `Thinking... [TOOL_CALLS]get_weather[ARGS]{"location": "NYC"}[TOOL_CALLS]get_time[ARGS]{"tz": "UTC"}Done.`,
+			want:  "Done.",
+		},
+		{
+			name:  "with_closing_bracket",
+			input: "Thinking...\n[TOOL_CALLS]get_weather[ARGS]{\"location\": \"NYC\"}[/TOOL_CALLS]\nDone.",
+			want:  "Done.",
+		},
+		{
+			name:  "no_text_after_call",
+			input: "Thinking...\n[TOOL_CALLS]get_weather[ARGS]{\"location\": \"NYC\"}",
+			want:  "",
+		},
+		{
+			name:  "json_string_containing_marker_and_brace",
+			input: `Thinking... [TOOL_CALLS]say[ARGS]{"text": "literal [TOOL_CALLS] and } here"}Tail`,
+			want:  "Tail",
+		},
+		{
+			name:  "json_string_containing_closing_bracket_without_outer_close",
+			input: `Thinking... [TOOL_CALLS]say[ARGS]{"text": "tag [/TOOL_CALLS] inside"}Tail`,
+			want:  "Tail",
+		},
+		{
+			name:  "orphan_marker_in_prose_returns_unchanged",
+			input: "Mentioning [TOOL_CALLS] in plain text.",
+			want:  "Mentioning [TOOL_CALLS] in plain text.",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := TextAfterToolCalls(tc.input); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestTextAfterToolCalls_GemmaQuotedBraces(t *testing.T) {
 	tests := []struct {
 		name  string
