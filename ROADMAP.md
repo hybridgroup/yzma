@@ -67,6 +67,7 @@ section at the end.
 | `llama_model_n_head_kv` | yes | yes |
 | `llama_model_n_head` | yes | yes |
 | `llama_model_n_layer_nextn` | yes | yes |
+| `llama_model_n_layer_swa` | yes | no |
 | `llama_model_n_layer` | yes | yes |
 | `llama_model_n_params` | yes | yes |
 | `llama_model_n_swa` | yes | yes |
