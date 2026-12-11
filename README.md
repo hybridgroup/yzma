@@ -199,6 +199,10 @@ $ yzma model get -u https://huggingface.co/ggml-org/gemma-3-1b-it-GGUF/resolve/m
 
 Check out the [Models](https://yzma.ai/docs/guides/models/) page for the download and run commands for each model.
 
+To estimate VRAM for a GGUF quant and context before downloading:
+
+[![VRAM](https://quantized.uk/api/badge.svg?model=qwen3-8b)](https://quantized.uk/quant-hub/qwen3-8b/)
+
 ## Support
 
 `yzma` currently has support for over 96% of `llama.cpp` functionality. See [ROADMAP.md](./ROADMAP.md) for the complete list.
