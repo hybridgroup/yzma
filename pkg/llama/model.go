@@ -37,6 +37,9 @@ var ErrModelNoDecisionLabel = errors.New("llama_model_decision_label not found i
 // ErrModelNoMetaArr means the llama.cpp library does not export llama_model_meta_arr_n and llama_model_meta_arr_str.
 var ErrModelNoMetaArr = errors.New("llama_model_meta_arr_n not found in library")
 
+// ErrModelNoNLayerSWA means the llama.cpp library does not export llama_model_n_layer_swa.
+var ErrModelNoNLayerSWA = errors.New("llama_model_n_layer_swa not found in library")
+
 var (
 	// LLAMA_API struct llama_model_params          llama_model_default_params(void);
 	modelDefaultParamsFunc ffi.Fun
@@ -112,6 +115,10 @@ var (
 
 	// LLAMA_API int32_t llama_model_n_swa      (const struct llama_model * model);
 	modelNSWAFunc ffi.Fun
+
+	// LLAMA_API int32_t llama_model_n_layer_swa(const struct llama_model * model);
+	modelNLayerSWAFunc ffi.Fun
+	hasModelNLayerSWA  bool
 
 	// LLAMA_API uint32_t llama_model_n_cls_out(const struct llama_model * model);
 	modelNClsOutFunc ffi.Fun
@@ -287,6 +294,13 @@ func loadModelFuncs(lib loader.Lib) error {
 
 	if modelNSWAFunc, err = lib.Prep("llama_model_n_swa", &ffi.TypeSint32, &ffi.TypePointer); err != nil {
 		return loadError("llama_model_n_swa", err)
+	}
+
+	// Older libraries do not have llama_model_n_layer_swa, so it is optional.
+	modelNLayerSWAFunc = ffi.Fun{}
+	hasModelNLayerSWA = false
+	if modelNLayerSWAFunc, err = lib.Prep("llama_model_n_layer_swa", &ffi.TypeSint32, &ffi.TypePointer); err == nil {
+		hasModelNLayerSWA = true
 	}
 
 	if modelNClsOutFunc, err = lib.Prep("llama_model_n_cls_out", &ffi.TypeUint32, &ffi.TypePointer); err != nil {
@@ -657,7 +671,8 @@ func ModelNHeadKV(model Model) int32 {
 	return int32(result)
 }
 
-// ModelNSWA returns the number of SWA layers in the Model.
+// ModelNSWA returns the effective sliding-window attention (SWA) window size in tokens.
+// It returns 0 when the model does not use sliding-window attention.
 func ModelNSWA(model Model) int32 {
 	if model == 0 {
 		return 0
@@ -666,6 +681,23 @@ func ModelNSWA(model Model) int32 {
 	modelNSWAFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&model))
 
 	return int32(result)
+}
+
+// ModelNLayerSWA returns the number of effective sliding-window attention (SWA) layers
+// in the Model, excluding NextN layers.
+// It returns ErrModelNoNLayerSWA when the loaded llama.cpp library does not export
+// llama_model_n_layer_swa, distinguishing missing-symbol availability from a valid 0 count.
+func ModelNLayerSWA(model Model) (int32, error) {
+	if !hasModelNLayerSWA {
+		return 0, ErrModelNoNLayerSWA
+	}
+	if model == 0 {
+		return 0, nil
+	}
+	var result ffi.Arg
+	modelNLayerSWAFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&model))
+
+	return int32(result), nil
 }
 
 // ModelNClsOut returns the number of classifier outputs (only valid for classifier models).

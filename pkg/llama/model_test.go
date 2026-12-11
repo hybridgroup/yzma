@@ -272,6 +272,57 @@ func TestModelNSWA(t *testing.T) {
 	}
 }
 
+func TestModelNLayerSWAAvailability(t *testing.T) {
+	origHas := hasModelNLayerSWA
+	origFunc := modelNLayerSWAFunc
+	defer func() {
+		hasModelNLayerSWA = origHas
+		modelNLayerSWAFunc = origFunc
+	}()
+
+	hasModelNLayerSWA = false
+	if n, err := ModelNLayerSWA(0); n != 0 || !errors.Is(err, ErrModelNoNLayerSWA) {
+		t.Fatalf("ModelNLayerSWA without symbol returned (%d, %v), want (0, ErrModelNoNLayerSWA)", n, err)
+	}
+
+	hasModelNLayerSWA = true
+	if n, err := ModelNLayerSWA(0); n != 0 || err != nil {
+		t.Fatalf("ModelNLayerSWA with zero model returned (%d, %v), want (0, nil)", n, err)
+	}
+}
+
+func TestModelNLayerSWA(t *testing.T) {
+	modelFile := testModelFileName(t)
+
+	testSetup(t)
+	defer testCleanup(t)
+
+	if !hasModelNLayerSWA {
+		if _, err := ModelNLayerSWA(0); !errors.Is(err, ErrModelNoNLayerSWA) {
+			t.Fatalf("ModelNLayerSWA without the symbol returned %v", err)
+		}
+		t.Skip("llama_model_n_layer_swa not found in library")
+	}
+
+	if n, err := ModelNLayerSWA(0); n != 0 || err != nil {
+		t.Fatalf("ModelNLayerSWA with a zero model returned (%d, %v)", n, err)
+	}
+
+	model, err := ModelLoadFromFile(modelFile, ModelDefaultParams())
+	if err != nil {
+		t.Fatalf("ModelLoadFromFile failed: %v", err)
+	}
+	defer ModelFree(model)
+
+	nLayerSWA, err := ModelNLayerSWA(model)
+	if err != nil {
+		t.Fatalf("ModelNLayerSWA failed: %v", err)
+	}
+	if nLayerSWA < 0 || nLayerSWA > ModelNLayer(model) {
+		t.Fatalf("ModelNLayerSWA returned out-of-range value: %d (ModelNLayer=%d)", nLayerSWA, ModelNLayer(model))
+	}
+}
+
 func TestModelNCtxTrain(t *testing.T) {
 	modelFile := testModelFileName(t)
 
