@@ -451,11 +451,11 @@ func TextAfterToolCalls(s string) string {
 	// Known tool call end markers across all supported formats.
 	// Longest / most-specific forms are checked first.
 	endMarkers := []string{
-		"</tool_call>",  // Standard
-		"</function>",   // Qwen3-Coder
-		"</toolcall>",   // normalised Standard (no underscore)
-		"[/TOOL_CALLS]", // Mistral closing bracket (non-standard)
-		lfmToolCallEnd,  // LFM2
+		"</tool_call>",        // Standard
+		"</function>",         // Qwen3-Coder
+		"</toolcall>",         // normalised Standard (no underscore)
+		mistralToolCallsClose, // Mistral closing bracket (non-standard)
+		lfmToolCallEnd,        // LFM2
 		olalaToolCallsEnd,
 	}
 
@@ -469,6 +469,13 @@ func TextAfterToolCalls(s string) string {
 				lastLen = len(marker)
 			}
 		}
+	}
+
+	// Also handle Mistral [TOOL_CALLS]name[ARGS]{...} blocks that omit the
+	// optional [/TOOL_CALLS] closing tag.
+	if end := lastMistralToolCallEnd(s); end > lastEnd+lastLen {
+		lastEnd = end
+		lastLen = 0
 	}
 
 	// Also handle Gemma4 call:func{...} blocks — find the closing "}" of the
