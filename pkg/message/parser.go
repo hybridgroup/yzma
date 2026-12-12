@@ -478,6 +478,12 @@ func TextAfterToolCalls(s string) string {
 		lastLen = 0
 	}
 
+	// Also handle GPT .FUNC_NAME <|message|>{...} blocks.
+	if end := lastGPTToolCallEnd(s); end > lastEnd+lastLen {
+		lastEnd = end
+		lastLen = 0
+	}
+
 	// Also handle Gemma4 call:func{...} blocks — find the closing "}" of the
 	// last call: block, respecting Gemma and JSON quoted strings. If quote-aware
 	// matching fails (for example, due to an unclosed stray quote), fall back

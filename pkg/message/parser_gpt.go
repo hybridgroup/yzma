@@ -34,32 +34,151 @@ func findGPTToolCallDot(before string, minIdx int) (int, string) {
 	return minIdx + relDot, name
 }
 
-// stripGPTToolCallBlocks removes all .FUNC_NAME <|message|>{...} blocks from s.
-func stripGPTToolCallBlocks(s string) string {
+type gptSpan struct {
+	start    int
+	end      int
+	name     string
+	argsJSON string
+	complete bool
+}
+
+// leadingJSONObjectOffset returns the offset of the opening '{' after optional
+// whitespace, or -1 if the payload does not begin with a JSON object.
+func leadingJSONObjectOffset(s string) int {
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case ' ', '\t', '\r', '\n':
+			continue
+		case '{':
+			return i
+		default:
+			return -1
+		}
+	}
+	return -1
+}
+
+// findNextGPTToolCallStartOutsideString locates the dot prefix of the next GPT
+// tool call in s outside JSON string literals, or -1 if none is found.
+func findNextGPTToolCallStartOutsideString(s string) int {
+	inString := false
+	lastStringEnd := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if inString {
+			if c == '\\' {
+				i++
+			} else if c == '"' {
+				inString = false
+				lastStringEnd = i + 1
+			}
+			continue
+		}
+		if c == '"' {
+			inString = true
+			continue
+		}
+		if !strings.HasPrefix(s[i:], gptMessageMarker) {
+			continue
+		}
+		afterMarker := i + len(gptMessageMarker)
+		if leadingJSONObjectOffset(s[afterMarker:]) == -1 {
+			continue
+		}
+		dotIdx, name := findGPTToolCallDot(s[:i], lastStringEnd)
+		if dotIdx != -1 && name != "" {
+			return dotIdx
+		}
+	}
+	return -1
+}
+
+// scanGPTSpan locates the next GPT tool call block in s and computes its span
+// across parsing, markup stripping, and TextAfterToolCalls.
+func scanGPTSpan(s string) (gptSpan, bool) {
 	searchFrom := 0
 	for searchFrom < len(s) {
 		relMsg := strings.Index(s[searchFrom:], gptMessageMarker)
 		if relMsg == -1 {
-			break
+			return gptSpan{}, false
 		}
 		msgIdx := searchFrom + relMsg
+		afterMarker := msgIdx + len(gptMessageMarker)
 
 		dotIdx, name := findGPTToolCallDot(s[:msgIdx], searchFrom)
 		if dotIdx == -1 || name == "" {
-			searchFrom = msgIdx + len(gptMessageMarker)
+			searchFrom = afterMarker
 			continue
 		}
 
-		jsonStart := msgIdx + len(gptMessageMarker)
-		jsonEnd := findJSONObjectEnd(s[jsonStart:])
-		if jsonEnd == -1 {
-			s = s[:dotIdx]
+		wsOff := leadingJSONObjectOffset(s[afterMarker:])
+		if wsOff == -1 {
+			searchFrom = afterMarker
+			continue
+		}
+
+		jsonStart := afterMarker + wsOff
+		endIdx := findJSONObjectEnd(s[jsonStart:])
+		if endIdx == -1 {
+			if relNext := findNextGPTToolCallStartOutsideString(s[jsonStart:]); relNext != -1 {
+				return gptSpan{
+					start:    dotIdx,
+					end:      jsonStart + relNext,
+					name:     name,
+					argsJSON: s[jsonStart : jsonStart+relNext],
+				}, true
+			}
+			return gptSpan{
+				start:    dotIdx,
+				end:      len(s),
+				name:     name,
+				argsJSON: s[jsonStart:],
+			}, true
+		}
+
+		return gptSpan{
+			start:    dotIdx,
+			end:      jsonStart + endIdx,
+			name:     name,
+			argsJSON: s[jsonStart : jsonStart+endIdx],
+			complete: true,
+		}, true
+	}
+	return gptSpan{}, false
+}
+
+// lastGPTToolCallEnd returns the byte offset after the last complete GPT tool
+// call block in s, or -1 if none is present.
+func lastGPTToolCallEnd(s string) int {
+	lastEnd := -1
+	offset := 0
+	for offset < len(s) {
+		sp, ok := scanGPTSpan(s[offset:])
+		if !ok {
 			break
 		}
-		s = s[:dotIdx] + s[jsonStart+jsonEnd:]
-		searchFrom = dotIdx
+		if sp.complete {
+			lastEnd = offset + sp.end
+		}
+		offset += sp.end
 	}
-	return s
+	return lastEnd
+}
+
+// stripGPTToolCallBlocks removes all .FUNC_NAME <|message|>{...} blocks from s.
+func stripGPTToolCallBlocks(s string) string {
+	var b strings.Builder
+	offset := 0
+	for offset < len(s) {
+		sp, ok := scanGPTSpan(s[offset:])
+		if !ok {
+			b.WriteString(s[offset:])
+			break
+		}
+		b.WriteString(s[offset : offset+sp.start])
+		offset += sp.end
+	}
+	return b.String()
 }
 
 // parseGPTToolCalls parses GPT-model tool calls.
@@ -68,35 +187,23 @@ func parseGPTToolCalls(content string) []ToolCall {
 	var calls []ToolCall
 
 	remaining := content
-	for {
-		msgIdx := strings.Index(remaining, gptMessageMarker)
-		if msgIdx == -1 {
+	for len(remaining) > 0 {
+		sp, ok := scanGPTSpan(remaining)
+		if !ok {
 			break
 		}
+		remaining = remaining[sp.end:]
 
-		dotIdx, name := findGPTToolCallDot(remaining[:msgIdx], 0)
-		// Move past <|message|> to get the JSON.
-		jsonStart := msgIdx + len(gptMessageMarker)
-		remaining = remaining[jsonStart:]
-
-		if dotIdx == -1 || name == "" {
-			continue
-		}
-
-		jsonEnd := findJSONObjectEnd(remaining)
-		var argsJSON string
-		switch {
-		case jsonEnd == -1:
-			argsJSON = remaining
-			remaining = ""
-		default:
-			argsJSON = remaining[:jsonEnd]
-			remaining = remaining[jsonEnd:]
-		}
-
+		argsJSON := strings.TrimSpace(sp.argsJSON)
 		var rawArgs map[string]any
 		args := make(map[string]string)
-		if err := json.Unmarshal([]byte(argsJSON), &rawArgs); err == nil {
+		err := json.Unmarshal([]byte(argsJSON), &rawArgs)
+		if err != nil {
+			if repaired := repairJSON(argsJSON); repaired != argsJSON {
+				err = json.Unmarshal([]byte(repaired), &rawArgs)
+			}
+		}
+		if err == nil {
 			for k, v := range rawArgs {
 				switch val := v.(type) {
 				case string:
@@ -116,14 +223,10 @@ func parseGPTToolCalls(content string) []ToolCall {
 		calls = append(calls, ToolCall{
 			Type: "function",
 			Function: ToolFunction{
-				Name:      name,
+				Name:      sp.name,
 				Arguments: args,
 			},
 		})
-
-		if remaining == "" {
-			break
-		}
 	}
 
 	return calls
