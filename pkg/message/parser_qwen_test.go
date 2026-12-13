@@ -265,3 +265,106 @@ func TestParseQwenToolCalls_SkipsEmptyParamNameAndInvalidMultilineHeader(t *test
 		t.Errorf("unclosedQuote: got %+v, want single ok(k=v)", calls)
 	}
 }
+
+func TestParseQwenToolCalls_MissingClosingTagBeforeNextCall_XML(t *testing.T) {
+	response := "<function=f>\n<parameter=x>\n1\n</parameter>\n" +
+		"<function=g>\n<parameter=y>\n2\n</parameter>\n</function>"
+
+	calls := ParseToolCalls(response)
+	if len(calls) != 2 {
+		t.Fatalf("expected 2 calls, got %d (%+v)", len(calls), calls)
+	}
+	if calls[0].Function.Name != "f" || calls[0].Function.Arguments["x"] != "1" || len(calls[0].Function.Arguments) != 1 {
+		t.Errorf("call[0]: got %+v, want f(x=1)", calls[0])
+	}
+	if calls[1].Function.Name != "g" || calls[1].Function.Arguments["y"] != "2" || len(calls[1].Function.Arguments) != 1 {
+		t.Errorf("call[1]: got %+v, want g(y=2)", calls[1])
+	}
+	if stripped := StripMarkup(response); stripped != "" {
+		t.Errorf("StripMarkup: got %q, want empty", stripped)
+	}
+
+	// Bare consecutive calls after a wrapped <tool_call> also keep both calls.
+	mixed := "<tool_call>{\"name\":\"first\",\"arguments\":{\"k\":\"0\"}}</tool_call>\n" + response + "\nAll done."
+	calls = ParseToolCalls(mixed)
+	if len(calls) != 3 {
+		t.Fatalf("mixed: expected 3 calls, got %d (%+v)", len(calls), calls)
+	}
+	if calls[0].Function.Name != "first" || calls[1].Function.Name != "f" || calls[1].Function.Arguments["x"] != "1" ||
+		calls[2].Function.Name != "g" || calls[2].Function.Arguments["y"] != "2" {
+		t.Errorf("mixed calls: got %+v", calls)
+	}
+	if stripped := StripMarkup(mixed); stripped != "All done." {
+		t.Errorf("StripMarkup(mixed): got %q, want %q", stripped, "All done.")
+	}
+}
+
+func TestParseQwenToolCalls_MissingClosingTagBeforeNextCall_JSON(t *testing.T) {
+	response := `Running tools. <function=f>{"a":1}<function=g>{"b":2}</function> Done.`
+
+	calls := ParseToolCalls(response)
+	if len(calls) != 2 {
+		t.Fatalf("expected 2 calls, got %d (%+v)", len(calls), calls)
+	}
+	if calls[0].Function.Name != "f" || calls[0].Function.Arguments["a"] != "1" || len(calls[0].Function.Arguments) != 1 {
+		t.Errorf("call[0]: got %+v, want f(a=1)", calls[0])
+	}
+	if calls[1].Function.Name != "g" || calls[1].Function.Arguments["b"] != "2" || len(calls[1].Function.Arguments) != 1 {
+		t.Errorf("call[1]: got %+v, want g(b=2)", calls[1])
+	}
+	if stripped := StripMarkup(response); stripped != "Running tools.  Done." {
+		t.Errorf("StripMarkup: got %q, want %q", stripped, "Running tools.  Done.")
+	}
+
+	// Empty JSON object body missing </function> before next call is also kept.
+	emptyJSON := `<function=ping>{}<function=g>{"b":2}</function>`
+	calls = ParseToolCalls(emptyJSON)
+	if len(calls) != 2 || calls[0].Function.Name != "ping" || len(calls[0].Function.Arguments) != 0 ||
+		calls[1].Function.Name != "g" || calls[1].Function.Arguments["b"] != "2" {
+		t.Errorf("emptyJSON: got %+v, want [ping(), g(b=2)]", calls)
+	}
+	if stripped := StripMarkup(emptyJSON); stripped != "" {
+		t.Errorf("StripMarkup(emptyJSON): got %q, want empty", stripped)
+	}
+}
+
+func TestParseQwenToolCalls_PlainProseNotMismatched(t *testing.T) {
+	standalone := "Use <function=name> to call."
+	if calls := ParseToolCalls(standalone); len(calls) != 0 {
+		t.Errorf("standalone prose: expected 0 calls, got %+v", calls)
+	}
+	if stripped := StripMarkup(standalone); stripped != standalone {
+		t.Errorf("StripMarkup(standalone): got %q, want %q", stripped, standalone)
+	}
+
+	standaloneBrace := "Use <function=name> {args} to call."
+	if calls := ParseToolCalls(standaloneBrace); len(calls) != 0 {
+		t.Errorf("standaloneBrace prose: expected 0 calls, got %+v", calls)
+	}
+	if stripped := StripMarkup(standaloneBrace); stripped != standaloneBrace {
+		t.Errorf("StripMarkup(standaloneBrace): got %q, want %q", stripped, standaloneBrace)
+	}
+
+	truncatedJSONTail := "Hold on.\n<function=get_weather>{\"location\":\"NY"
+	if stripped := StripMarkup(truncatedJSONTail); stripped != "Hold on." {
+		t.Errorf("StripMarkup(truncatedJSONTail): got %q, want %q", stripped, "Hold on.")
+	}
+
+	braceProse := "Use <function=example> {args} to call.\n<function=g>{\"b\":2}</function>"
+	calls := ParseToolCalls(braceProse)
+	if len(calls) != 1 || calls[0].Function.Name != "g" || calls[0].Function.Arguments["b"] != "2" {
+		t.Errorf("braceProse: got %+v, want single g(b=2)", calls)
+	}
+	if stripped := StripMarkup(braceProse); stripped != "Use <function=example> {args} to call." {
+		t.Errorf("StripMarkup(braceProse): got %q, want %q", stripped, "Use <function=example> {args} to call.")
+	}
+
+	paramProse := "Use <function=example> with <parameter=x> in docs:\n<function=g><parameter=y>2</parameter></function>"
+	calls = ParseToolCalls(paramProse)
+	if len(calls) != 1 || calls[0].Function.Name != "g" || calls[0].Function.Arguments["y"] != "2" {
+		t.Errorf("paramProse: got %+v, want single g(y=2)", calls)
+	}
+	if stripped := StripMarkup(paramProse); stripped != "Use <function=example> with <parameter=x> in docs:" {
+		t.Errorf("StripMarkup(paramProse): got %q, want %q", stripped, "Use <function=example> with <parameter=x> in docs:")
+	}
+}

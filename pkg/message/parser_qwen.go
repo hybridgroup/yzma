@@ -36,7 +36,8 @@ func parseQwenTagHeader(s string, start int, openTag string) (name string, bodyS
 // block whose body starts at bodyStart. It skips </function> and <function=
 // sequences embedded inside <parameter=…>…</parameter> values or JSON string
 // literals, and reports nextFunc when another <function= starts before a
-// closing </function> (indicating an unclosed earlier header).
+// closing </function> (indicating either an unclosed call whose closing tag
+// was omitted or plain prose mentioning <function=name>).
 func findQwenFunctionClose(s string, bodyStart int) (closeStart int, nextFunc int) {
 	trimmed := strings.TrimLeft(s[bodyStart:], " \t\r\n")
 	if strings.HasPrefix(trimmed, "{") {
@@ -109,6 +110,10 @@ func findQwenXMLClose(s string, bodyStart int) (closeStart int, nextFunc int) {
 		case 3:
 			return -1, pos
 		case 2:
+			if strings.TrimSpace(s[i:pos]) != "" {
+				i = pos + len(qwenParamOpen)
+				continue
+			}
 			_, valStart, ok := parseQwenTagHeader(s, pos, qwenParamOpen)
 			if !ok {
 				i = pos + len(qwenParamOpen)
@@ -123,6 +128,84 @@ func findQwenXMLClose(s string, bodyStart int) (closeStart int, nextFunc int) {
 		}
 	}
 	return -1, -1
+}
+
+func hasClosedJSONStrings(s string) bool {
+	inStr := false
+	escaped := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if inStr {
+			if escaped {
+				escaped = false
+			} else if c == '\\' {
+				escaped = true
+			} else if c == '"' {
+				inStr = false
+			}
+		} else if c == '"' {
+			inStr = true
+		}
+	}
+	return !inStr
+}
+
+func looksLikeQwenJSONStart(trimmed string) bool {
+	if !strings.HasPrefix(trimmed, "{") {
+		return false
+	}
+	rest := strings.TrimLeft(trimmed[1:], " \t\r\n")
+	return rest == "" || rest[0] == '"' || rest[0] == '}'
+}
+
+// isQwenUnclosedCallBody reports whether the slice between an opening
+// `<function=name>` and a following `<function=` is an actual XML or JSON
+// tool-call body whose closing `</function>` was omitted, rather than plain
+// prose mentioning `<function=name>`.
+func isQwenUnclosedCallBody(body string) bool {
+	trimmed := strings.TrimSpace(body)
+	if trimmed == "" {
+		return false
+	}
+	if strings.HasPrefix(trimmed, "{") {
+		var raw map[string]interface{}
+		if json.Unmarshal([]byte(trimmed), &raw) == nil && raw != nil {
+			return true
+		}
+		if hasClosedJSONStrings(trimmed) {
+			if repaired := repairJSON(trimmed); repaired != trimmed {
+				if json.Unmarshal([]byte(repaired), &raw) == nil && raw != nil {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if !strings.HasPrefix(trimmed, qwenParamOpen) {
+		return false
+	}
+	pos := 0
+	for pos < len(trimmed) {
+		rel := strings.Index(trimmed[pos:], qwenParamOpen)
+		if rel == -1 {
+			return false
+		}
+		pStart := pos + rel
+		pName, valStart, ok := parseQwenTagHeader(trimmed, pStart, qwenParamOpen)
+		if !ok {
+			pos = pStart + len(qwenParamOpen)
+			continue
+		}
+		closeRel := strings.Index(trimmed[valStart:], qwenParamClose)
+		if closeRel == -1 {
+			return false
+		}
+		if pName != "" {
+			return true
+		}
+		pos = valStart + closeRel + len(qwenParamClose)
+	}
+	return false
 }
 
 // buildQwenToolCall constructs a ToolCall from a parsed Qwen function name and body.
@@ -233,11 +316,20 @@ func stripQwenFunctionBlocks(s string) string {
 			continue
 		}
 		if nextFunc >= 0 {
-			b.WriteString(s[pos:nextFunc])
+			if isQwenUnclosedCallBody(s[bodyStart:nextFunc]) {
+				b.WriteString(s[pos:start])
+			} else {
+				b.WriteString(s[pos:nextFunc])
+			}
 			pos = nextFunc
 			continue
 		}
-		b.WriteString(s[pos:start])
+		tail := strings.TrimSpace(s[bodyStart:])
+		if tail == "" || strings.HasPrefix(tail, qwenParamOpen) || looksLikeQwenJSONStart(tail) {
+			b.WriteString(s[pos:start])
+			return b.String()
+		}
+		b.WriteString(s[pos:])
 		return b.String()
 	}
 	if pos == 0 {
@@ -306,6 +398,9 @@ func parseBareQwenFunctionCalls(response string) []ToolCall {
 		closeStart, nextFunc := findQwenFunctionClose(response, bodyStart)
 		if closeStart == -1 {
 			if nextFunc >= 0 {
+				if isQwenUnclosedCallBody(response[bodyStart:nextFunc]) {
+					calls = append(calls, buildQwenToolCall(name, response[bodyStart:nextFunc]))
+				}
 				pos = nextFunc
 				continue
 			}
@@ -339,6 +434,9 @@ func parseQwenToolCalls(content string) []ToolCall {
 		closeStart, nextFunc := findQwenFunctionClose(content, bodyStart)
 		if closeStart == -1 {
 			if nextFunc >= 0 {
+				if isQwenUnclosedCallBody(content[bodyStart:nextFunc]) {
+					calls = append(calls, buildQwenToolCall(name, content[bodyStart:nextFunc]))
+				}
 				pos = nextFunc
 				continue
 			}
