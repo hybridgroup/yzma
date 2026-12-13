@@ -31,11 +31,12 @@ type InstallRecord struct {
 	// release. It is empty for a nightly tag, which names its own assets.
 	UpstreamTag string `json:"upstream_tag,omitempty"`
 
-	// Arch, OS and Processor name the build, so a check can resolve the assets
-	// again for a different tag.
-	Arch      string `json:"arch"`
-	OS        string `json:"os"`
-	Processor string `json:"processor"`
+	// Arch, OS, Processor and CUDAVersion name the build, so a check can resolve
+	// the assets again for a different tag.
+	Arch        string `json:"arch"`
+	OS          string `json:"os"`
+	Processor   string `json:"processor"`
+	CUDAVersion string `json:"cuda_version,omitempty"`
 
 	// ManifestSHA256 is the digest of the manifest kept in [InstallManifestName], in
 	// hexadecimal. It is the pin when the install was pinned.
@@ -122,6 +123,7 @@ func (r *InstallRecord) target() (Target, error) {
 		Arch:            arch,
 		OS:              operatingSystem,
 		Processor:       processor,
+		CUDAVersion:     r.CUDAVersion,
 		Version:         r.Tag,
 		UpstreamVersion: r.UpstreamTag,
 	}, nil
