@@ -542,6 +542,244 @@ func TestInstallWritesARecord(t *testing.T) {
 	}
 }
 
+func TestVerifyInstallDetectsSymlinkReplacingExpectedFile(t *testing.T) {
+	bundle := writeBundle(t)
+	installBundle(t, bundle, "b10783", "")
+
+	path := filepath.Join(bundle.libPath, "libllama.so.0.3.0")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("lib/libggml.so", path); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := VerifyInstall(context.Background(), bundle.libPath, "")
+	if err != nil {
+		t.Fatalf("VerifyInstall() failed: %v", err)
+	}
+	if report.OK() {
+		t.Fatalf("symlink replacing an expected file must not be OK: %+v", report)
+	}
+	if report.Changed != 1 || report.Missing != 0 || report.Unexpected != 0 {
+		t.Errorf("got %d changed, %d missing, %d unexpected; want 1/0/0",
+			report.Changed, report.Missing, report.Unexpected)
+	}
+	if state := stateOf(report, "libllama.so.0.3.0"); state != FileChanged {
+		t.Errorf("state = %v, want changed", state)
+	}
+}
+
+func TestVerifyInstallDetectsRegularFileReplacingExpectedLink(t *testing.T) {
+	bundle := writeBundle(t)
+	installBundle(t, bundle, "b10783", "")
+
+	path := filepath.Join(bundle.libPath, "libllama.so")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("the library"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := VerifyInstall(context.Background(), bundle.libPath, "")
+	if err != nil {
+		t.Fatalf("VerifyInstall() failed: %v", err)
+	}
+	if report.OK() {
+		t.Fatalf("regular file replacing an expected link must not be OK: %+v", report)
+	}
+	if report.Changed != 1 || report.Missing != 0 || report.Unexpected != 0 {
+		t.Errorf("got %d changed, %d missing, %d unexpected; want 1/0/0",
+			report.Changed, report.Missing, report.Unexpected)
+	}
+	if state := stateOf(report, "libllama.so"); state != FileChanged {
+		t.Errorf("state = %v, want changed", state)
+	}
+}
+
+func TestVerifyInstallKeepsLatestAssetEntryKind(t *testing.T) {
+	libPath := t.TempDir()
+	body := []byte("base file")
+	if err := os.WriteFile(filepath.Join(libPath, "libshared.so"), body, 0644); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(body)
+	fileDigest := hex.EncodeToString(sum[:])
+
+	baseURL := "https://github.com/hybridgroup/llama-cpp-builder/releases/download/b10783/llama-b10783-base.tar.gz"
+	overlayURL := "https://github.com/hybridgroup/llama-cpp-builder/releases/download/b10783/llama-b10783-overlay.tar.gz"
+	rawManifest, err := json.Marshal(manifest{
+		Version:     1,
+		Tag:         "b10783",
+		UpstreamTag: "b10783",
+		Sources: map[string]manifestSource{
+			"hybridgroup/llama-cpp-builder": {
+				Tag: "b10783",
+				Assets: map[string]manifestAsset{
+					"llama-b10783-base.tar.gz": {
+						SHA256: "aaaa",
+						Files:  map[string]string{"libshared.so": fileDigest},
+					},
+					"llama-b10783-overlay.tar.gz": {
+						SHA256: "bbbb",
+						Links:  map[string]string{"libshared.so": "libshared.so.1"},
+					},
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestSum := sha256.Sum256(rawManifest)
+	if err := WriteInstallManifest(libPath, rawManifest); err != nil {
+		t.Fatal(err)
+	}
+	err = WriteInstallRecord(libPath, InstallRecord{
+		Tag:            "b10783",
+		Arch:           "arm64",
+		OS:             "linux",
+		Processor:      "cpu",
+		ManifestSHA256: hex.EncodeToString(manifestSum[:]),
+		Assets:         []Asset{{URL: baseURL}, {URL: overlayURL}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := VerifyInstall(context.Background(), libPath, "")
+	if err != nil {
+		t.Fatalf("VerifyInstall() failed: %v", err)
+	}
+	if report.OK() {
+		t.Fatalf("stale regular file must not pass when later asset expects a link: %+v", report)
+	}
+	if state := stateOf(report, "libshared.so"); state != FileChanged {
+		t.Errorf("state = %v, want changed", state)
+	}
+}
+
+func TestVerifyInstallPreservesCUDAVersion(t *testing.T) {
+	cuda12Sum := sha256.Sum256([]byte("cuda12"))
+	cuda13Sum := sha256.Sum256([]byte("cuda13"))
+	rawManifest, err := json.Marshal(manifest{
+		Version:     1,
+		Tag:         "b11053",
+		UpstreamTag: "b11053",
+		Sources: map[string]manifestSource{
+			"hybridgroup/llama-cpp-builder": {
+				Tag: "b11053",
+				Assets: map[string]manifestAsset{
+					"llama-b11053-bin-ubuntu-cuda-arm64.tar.gz": {
+						SHA256: "1111",
+						Files:  map[string]string{"libllama.so": hex.EncodeToString(cuda12Sum[:])},
+					},
+					"llama-b11053-bin-ubuntu-cuda-13-arm64.tar.gz": {
+						SHA256: "2222",
+						Files:  map[string]string{"libllama.so": hex.EncodeToString(cuda13Sum[:])},
+					},
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveManifestBody(t, rawManifest)
+
+	originalGet := getFunc
+	getFunc = func(_ context.Context, _ Asset, dest string, _ getter.ProgressTracker) error {
+		return os.WriteFile(filepath.Join(dest, "libllama.so"), []byte("cuda13"), 0644)
+	}
+	defer func() { getFunc = originalGet }()
+
+	dest := t.TempDir()
+	target := Target{Arch: ARM64, OS: Linux, Processor: CUDA, Version: "b11053", CUDAVersion: "13.0"}
+	if err := Install(context.Background(), target, dest, nil, nil); err != nil {
+		t.Fatalf("Install() failed: %v", err)
+	}
+
+	record, err := ReadInstallRecord(dest)
+	if err != nil {
+		t.Fatalf("ReadInstallRecord() failed: %v", err)
+	}
+	if record.CUDAVersion != "13.0" {
+		t.Errorf("record CUDAVersion = %q, want 13.0", record.CUDAVersion)
+	}
+
+	report, err := VerifyInstall(context.Background(), dest, "b11053")
+	if err != nil {
+		t.Fatalf("VerifyInstall() failed: %v", err)
+	}
+	if !report.OK() {
+		t.Fatalf("report is not OK: %+v", report)
+	}
+	if report.Verified != 1 || report.Changed != 0 {
+		t.Errorf("got %d verified, %d changed; want 1/0", report.Verified, report.Changed)
+	}
+}
+
+func TestVerifyInstallRejectsInvalidTags(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(server.Close)
+
+	origDigests := digestsURL
+	origAsset := manifestAssetURL
+	digestsURL = server.URL + "/digests/%s.json"
+	manifestAssetURL = server.URL + "/releases/download/%[1]s/%[1]s.json"
+	t.Cleanup(func() {
+		digestsURL = origDigests
+		manifestAssetURL = origAsset
+	})
+
+	for _, tc := range []struct {
+		name string
+		tag  string
+	}{
+		{"caller tag", "not-a-version"},
+		{"caller latest tag", "latest"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requests = 0
+			bundle := writeBundle(t)
+			writeBundleRecord(t, bundle, "b10783", "", nil, "")
+			_, err := VerifyInstall(context.Background(), bundle.libPath, tc.tag)
+			if !errors.Is(err, ErrInvalidVersion) {
+				t.Errorf("VerifyInstall() = %v, want ErrInvalidVersion", err)
+			}
+			if requests != 0 {
+				t.Errorf("manifest server received %d requests, want 0", requests)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name string
+		tag  string
+	}{
+		{"empty record tag", ""},
+		{"invalid record tag", "not-a-version"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requests = 0
+			bundle := writeBundle(t)
+			writeBundleRecord(t, bundle, tc.tag, "", nil, "")
+			_, err := VerifyInstall(context.Background(), bundle.libPath, "")
+			if !errors.Is(err, ErrInvalidVersion) {
+				t.Errorf("VerifyInstall() = %v, want ErrInvalidVersion", err)
+			}
+			if requests != 0 {
+				t.Errorf("manifest server received %d requests, want 0", requests)
+			}
+		})
+	}
+}
+
 // stateOf returns the state a report holds for a name.
 func stateOf(report *VerifyReport, name string) FileState {
 	for _, file := range report.Files {

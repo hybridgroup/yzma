@@ -114,6 +114,13 @@ func VerifyInstall(ctx context.Context, libPath, tag string) (*VerifyReport, err
 		return nil, err
 	}
 
+	named := tag != ""
+	if named {
+		if err := VersionIsValid(tag); err != nil {
+			return nil, fmt.Errorf("%w: %s", err, tag)
+		}
+	}
+
 	record, err := ReadInstallRecord(libPath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -127,9 +134,11 @@ func VerifyInstall(ctx context.Context, libPath, tag string) (*VerifyReport, err
 		return nil, err
 	}
 
-	named := tag != ""
 	if !named {
 		tag = record.Tag
+		if err := VersionIsValid(tag); err != nil {
+			return nil, fmt.Errorf("%w: install record has tag %q", err, tag)
+		}
 	}
 
 	m, err := installManifest(ctx, libPath, record, tag, manifestDigest)
@@ -179,9 +188,11 @@ func VerifyInstall(ctx context.Context, libPath, tag string) (*VerifyReport, err
 		found++
 		for name, digest := range entry.Files {
 			wantFiles[name] = digest
+			delete(wantLinks, name)
 		}
 		for name, destination := range entry.Links {
 			wantLinks[name] = destination
+			delete(wantFiles, name)
 		}
 	}
 
@@ -223,6 +234,10 @@ func VerifyInstall(ctx context.Context, libPath, tag string) (*VerifyReport, err
 		if entry.Type()&fs.ModeSymlink != 0 {
 			want, ok := wantLinks[name]
 			if !ok {
+				if _, expectedFile := wantFiles[name]; expectedFile {
+					report.add(name, FileChanged)
+					return nil
+				}
 				report.add(name, FileUnexpected)
 				return nil
 			}
@@ -240,7 +255,15 @@ func VerifyInstall(ctx context.Context, libPath, tag string) (*VerifyReport, err
 
 		want, ok := wantFiles[name]
 		if !ok {
+			if _, expectedLink := wantLinks[name]; expectedLink {
+				report.add(name, FileChanged)
+				return nil
+			}
 			report.add(name, FileUnexpected)
+			return nil
+		}
+		if !entry.Type().IsRegular() {
+			report.add(name, FileChanged)
 			return nil
 		}
 

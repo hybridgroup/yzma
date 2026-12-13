@@ -620,6 +620,7 @@ func recordInstall(dest string, target Target, assets []Asset, manifestBody []by
 		Arch:           target.Arch.String(),
 		OS:             target.OS.String(),
 		Processor:      target.Processor.String(),
+		CUDAVersion:    target.CUDAVersion,
 		ManifestSHA256: manifestDigest,
 		Installed:      time.Now().UTC(),
 		Assets:         assets,
