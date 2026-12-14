@@ -105,6 +105,142 @@ func TestParseOlalaToolCalls_ChannelWithoutContentBeforeTools(t *testing.T) {
 	}
 }
 
+func TestParseOlalaToolCalls_MissingCallCloseTag(t *testing.T) {
+	tests := []struct {
+		name     string
+		response string
+	}{
+		{
+			name: "missing closing call tag between calls",
+			response: `<|channel_end|><|channel_start|>tools<|content|><toolcalls>` +
+				`<call id="call_0"><name>speak</name><arguments>{"text": "hi"}</arguments>` +
+				`<call id="call_1"><name>move</name><arguments>{"angle": 90}</arguments></call>` +
+				`</toolcalls><|channel_end|>`,
+		},
+		{
+			name: "missing closing arguments and call tags between calls",
+			response: `<|channel_end|><|channel_start|>tools<|content|><toolcalls>` +
+				`<call id="call_0"><name>speak</name><arguments>{"text": "hi"}` +
+				`<call id="call_1"><name>move</name><arguments>{"angle": 90}</arguments></call>` +
+				`</toolcalls><|channel_end|>`,
+		},
+		{
+			name: "truncated json before next call",
+			response: `<|channel_end|><|channel_start|>tools<|content|><toolcalls>` +
+				`<call id="call_0"><name>speak</name><arguments>{"text": "hi"` +
+				`<call id="call_1"><name>move</name><arguments>{"angle": 90}</arguments></call>` +
+				`</toolcalls><|channel_end|>`,
+		},
+		{
+			name: "missing closing call tag before toolcalls end",
+			response: `<|channel_end|><|channel_start|>tools<|content|>` +
+				`<toolcalls><call id="call_0"><name>speak</name><arguments>{"text": "hi"}</arguments></toolcalls>` +
+				`<toolcalls><call id="call_1"><name>move</name><arguments>{"angle": 90}</arguments></call></toolcalls>` +
+				`<|channel_end|>`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := ParseToolCalls(tt.response)
+			if len(calls) != 2 {
+				t.Fatalf("expected 2 calls, got %d (%+v)", len(calls), calls)
+			}
+			if calls[0].Function.Name != "speak" || calls[0].Function.Arguments["text"] != "hi" {
+				t.Errorf("first call: got %+v", calls[0])
+			}
+			if calls[1].Function.Name != "move" || calls[1].Function.Arguments["angle"] != "90" {
+				t.Errorf("second call: got %+v", calls[1])
+			}
+		})
+	}
+}
+
+func TestParseOlalaToolCalls_PrefixTagsIgnored(t *testing.T) {
+	onlyPrefix := `<toolcalls><caller><name>fake</name><arguments>{"x": 1}</arguments></caller></toolcalls>`
+	if calls := ParseToolCalls(onlyPrefix); len(calls) != 0 {
+		t.Fatalf("expected 0 calls for caller tag, got %+v", calls)
+	}
+
+	mixed := `<toolcalls>` +
+		`<caller><name>ignored</name><arguments>{"x": 1}</arguments></caller>` +
+		`<call id="a>b"><name>look</name><callback>meta</callback><arguments>{"where": "left"}</arguments></call>` +
+		`</toolcalls>`
+	calls := ParseToolCalls(mixed)
+	if len(calls) != 1 || calls[0].Function.Name != "look" || calls[0].Function.Arguments["where"] != "left" {
+		t.Fatalf("got %+v", calls)
+	}
+}
+
+func TestParseOlalaToolCalls_TagsInsideJSONArguments(t *testing.T) {
+	wantExample := `<call id="x"><name>fake</name><arguments>{}</arguments></call>`
+	wantClose := `</arguments></call></toolcalls>`
+	response := `<|channel_end|><|channel_start|>tools<|content|><toolcalls>` +
+		`<call id="call_0"><name>write_doc</name>` +
+		`<arguments>{"example": "<call id=\"x\"><name>fake</name><arguments>{}</arguments></call>", "close": "</arguments></call></toolcalls>"}</arguments></call>` +
+		`<call id="call_1"><name>ping</name><arguments>{"ok": true}</arguments></call>` +
+		`</toolcalls><|channel_end|>`
+
+	calls := ParseToolCalls(response)
+	if len(calls) != 2 {
+		t.Fatalf("expected 2 calls, got %d (%+v)", len(calls), calls)
+	}
+	if calls[0].Function.Name != "write_doc" {
+		t.Errorf("first name: got %q, want %q", calls[0].Function.Name, "write_doc")
+	}
+	if calls[0].Function.Arguments["example"] != wantExample {
+		t.Errorf("example: got %q, want %q", calls[0].Function.Arguments["example"], wantExample)
+	}
+	if calls[0].Function.Arguments["close"] != wantClose {
+		t.Errorf("close: got %q, want %q", calls[0].Function.Arguments["close"], wantClose)
+	}
+	if calls[1].Function.Name != "ping" || calls[1].Function.Arguments["ok"] != "true" {
+		t.Errorf("second call: got %+v", calls[1])
+	}
+}
+
+func TestParseOlalaToolCalls_TruncatedJSONWithEmbeddedTag(t *testing.T) {
+	response := `<|channel_end|><|channel_start|>tools<|content|><toolcalls><call id="call_0"><name>write_doc</name><arguments>{"doc": "a </arguments> b"`
+
+	calls := ParseToolCalls(response)
+	if len(calls) != 1 || calls[0].Function.Name != "write_doc" || calls[0].Function.Arguments["doc"] != "a </arguments> b" {
+		t.Fatalf("got %+v", calls)
+	}
+}
+
+func TestParseOlalaToolCalls_TruncatedJSONBeforeTrailingBrace(t *testing.T) {
+	response := `<toolcalls>` +
+		`<call id="call_0"><name>speak</name><arguments>{"text": "hi"</arguments></call>` +
+		`<call id="call_1"><name>move</name><arguments>{"angle": 90}</arguments></call>` +
+		`</toolcalls> note { ok }`
+
+	calls := ParseToolCalls(response)
+	if len(calls) != 2 {
+		t.Fatalf("expected 2 calls, got %d (%+v)", len(calls), calls)
+	}
+	if calls[0].Function.Name != "speak" || calls[0].Function.Arguments["text"] != "hi" {
+		t.Errorf("first call: got %+v", calls[0])
+	}
+	if calls[1].Function.Name != "move" || calls[1].Function.Arguments["angle"] != "90" {
+		t.Errorf("second call: got %+v", calls[1])
+	}
+	if got := StripMarkup(response); got != "note { ok }" {
+		t.Errorf("StripMarkup: got %q, want %q", got, "note { ok }")
+	}
+}
+
+func TestParseOlalaToolCalls_MalformedCallDoesNotSwallowNext(t *testing.T) {
+	response := `<toolcalls>` +
+		`<call id="bad_0"><name>unclosed` +
+		`<call><name>ping</name></call>` +
+		`</toolcalls>`
+
+	calls := ParseToolCalls(response)
+	if len(calls) != 1 || calls[0].Function.Name != "ping" || len(calls[0].Function.Arguments) != 0 {
+		t.Fatalf("got %+v", calls)
+	}
+}
+
 func TestStripMarkup_Olala(t *testing.T) {
 	tests := []struct {
 		name string
@@ -161,6 +297,16 @@ func TestStripMarkup_Olala(t *testing.T) {
 			name: "toolcalls quoted in final channel preserved",
 			in:   `<|channel_end|><|channel_start|>final<|content|>Call it like <toolcalls><call id="x"><name>f</name><arguments>{}</arguments></call></toolcalls><|channel_end|>`,
 			want: `Call it like <toolcalls><call id="x"><name>f</name><arguments>{}</arguments></call></toolcalls>`,
+		},
+		{
+			name: "bare toolcalls with closing tag inside json argument stripped",
+			in:   `Before. <toolcalls><call id="call_0"><name>write</name><arguments>{"doc": "</toolcalls>", "inner": "<call><name>x</name></call>"}</arguments></call></toolcalls> After.`,
+			want: "Before.  After.",
+		},
+		{
+			name: "bare toolcalls with missing call close tag stripped",
+			in:   `<toolcalls><call id="call_0"><name>look</name><arguments>{"where": "left"}</arguments></toolcalls>Done.`,
+			want: "Done.",
 		},
 	}
 	for _, tt := range tests {

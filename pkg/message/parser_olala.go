@@ -11,6 +11,12 @@ const (
 	olalaContent      = "<|content|>"
 	olalaToolCalls    = "<toolcalls>"
 	olalaToolCallsEnd = "</toolcalls>"
+	olalaCallOpen     = "<call"
+	olalaCallClose    = "</call>"
+	olalaNameOpen     = "<name>"
+	olalaNameClose    = "</name>"
+	olalaArgsOpen     = "<arguments>"
+	olalaArgsClose    = "</arguments>"
 	olalaToolsChannel = olalaChannelStart + "tools" + olalaContent
 )
 
@@ -72,16 +78,20 @@ func stripOlalaChannels(s string) string {
 }
 
 func stripOlalaToolCallBlocks(s string) string {
+	var b strings.Builder
 	for {
 		start := strings.Index(s, olalaToolCalls)
 		if start == -1 {
-			return s
+			b.WriteString(s)
+			return b.String()
 		}
-		end := strings.Index(s[start:], olalaToolCallsEnd)
-		if end == -1 {
-			return s[:start]
+		b.WriteString(s[:start])
+		rest := s[start+len(olalaToolCalls):]
+		_, end, closed := scanOlalaToolCallBlock(rest)
+		if !closed {
+			return b.String()
 		}
-		s = s[:start] + s[start+end+len(olalaToolCallsEnd):]
+		s = rest[end:]
 	}
 }
 
@@ -108,38 +118,249 @@ func parseOlalaCalls(s string) []ToolCall {
 		if !ok {
 			return calls
 		}
-		block, afterBlock, hasEnd := strings.Cut(rest, olalaToolCallsEnd)
-		calls = append(calls, parseOlalaCallBlock(block)...)
-		if !hasEnd {
+		blockCalls, end, closed := scanOlalaToolCallBlock(rest)
+		calls = append(calls, blockCalls...)
+		if !closed {
 			return calls
 		}
-		s = afterBlock
+		s = rest[end:]
 	}
 }
 
-func parseOlalaCallBlock(s string) []ToolCall {
+func scanOlalaToolCallBlock(s string) ([]ToolCall, int, bool) {
 	var calls []ToolCall
-	for {
-		_, rest, ok := strings.Cut(s, "<call")
-		if !ok {
-			return calls
+	pos := 0
+	for pos < len(s) {
+		closeRel := strings.Index(s[pos:], olalaToolCallsEnd)
+		callStartRel, callBodyRel := findOlalaCallOpen(s[pos:])
+		if closeRel >= 0 && (callStartRel < 0 || closeRel < callStartRel) {
+			return calls, pos + closeRel + len(olalaToolCallsEnd), true
 		}
-		body, after, _ := strings.Cut(rest, "</call>")
-		s = after
+		if callStartRel < 0 {
+			return calls, len(s), false
+		}
+		bodyPos := pos + callBodyRel
+		call, ok, consumed := parseOlalaCall(s[bodyPos:])
+		if ok {
+			calls = append(calls, call)
+		}
+		pos = bodyPos + consumed
+	}
+	return calls, len(s), false
+}
 
-		name, _, ok := cutBetween(body, "<name>", "</name>")
-		name = strings.TrimSpace(name)
-		if !ok || name == "" {
+type olalaToken int
+
+const (
+	olalaTokNone olalaToken = iota
+	olalaTokCallClose
+	olalaTokBlockClose
+	olalaTokCallOpen
+	olalaTokNameOpen
+	olalaTokArgsOpen
+)
+
+func parseOlalaCall(s string) (ToolCall, bool, int) {
+	var name string
+	hasName := false
+	args := map[string]string{}
+	hasArgs := false
+	pos := 0
+
+loop:
+	for pos < len(s) {
+		kind, rel := nextOlalaCallToken(s[pos:])
+		if kind == olalaTokNone {
+			pos = len(s)
+			break
+		}
+		switch kind {
+		case olalaTokCallClose:
+			pos += rel + len(olalaCallClose)
+			break loop
+		case olalaTokBlockClose, olalaTokCallOpen:
+			pos += rel
+			break loop
+		case olalaTokNameOpen:
+			nameStart := pos + rel + len(olalaNameOpen)
+			closeRel := strings.Index(s[nameStart:], olalaNameClose)
+			_, nextTok := nextOlalaCallToken(s[nameStart:])
+			if closeRel >= 0 && (nextTok < 0 || closeRel < nextTok) {
+				if !hasName {
+					if trimmed := strings.TrimSpace(s[nameStart : nameStart+closeRel]); trimmed != "" {
+						name = trimmed
+						hasName = true
+					}
+				}
+				pos = nameStart + closeRel + len(olalaNameClose)
+			} else if nextTok >= 0 {
+				pos = nameStart + nextTok
+			} else {
+				pos = len(s)
+			}
+		case olalaTokArgsOpen:
+			raw, nextPos := scanOlalaArguments(s, pos+rel+len(olalaArgsOpen))
+			if !hasArgs {
+				args = unmarshalJSONArgs(json.RawMessage(repairJSON(raw)))
+				hasArgs = true
+			}
+			pos = nextPos
+		}
+	}
+
+	if !hasName {
+		return ToolCall{}, false, pos
+	}
+	return ToolCall{
+		Type:     "function",
+		Function: ToolFunction{Name: name, Arguments: args},
+	}, true, pos
+}
+
+func nextOlalaCallToken(s string) (olalaToken, int) {
+	bestKind := olalaTokNone
+	bestIdx := len(s)
+	check := func(kind olalaToken, idx int) {
+		if idx >= 0 && idx < bestIdx {
+			bestKind = kind
+			bestIdx = idx
+		}
+	}
+	check(olalaTokCallClose, strings.Index(s, olalaCallClose))
+	check(olalaTokBlockClose, strings.Index(s, olalaToolCallsEnd))
+	callStart, _ := findOlalaCallOpen(s)
+	check(olalaTokCallOpen, callStart)
+	check(olalaTokNameOpen, strings.Index(s, olalaNameOpen))
+	check(olalaTokArgsOpen, strings.Index(s, olalaArgsOpen))
+	if bestKind == olalaTokNone {
+		return olalaTokNone, -1
+	}
+	return bestKind, bestIdx
+}
+
+func scanOlalaArguments(s string, start int) (string, int) {
+	jsonStart := start
+	for jsonStart < len(s) && isASCIIWhitespace(s[jsonStart]) {
+		jsonStart++
+	}
+	if jsonStart < len(s) && s[jsonStart] == '{' {
+		endRel, complete, hitArgsClose := scanOlalaJSONObject(s[jsonStart:])
+		raw := strings.TrimSpace(s[jsonStart : jsonStart+endRel])
+		afterObj := jsonStart + endRel
+		if complete {
+			closeRel := strings.Index(s[afterObj:], olalaArgsClose)
+			_, nextTok := nextOlalaCallToken(s[afterObj:])
+			if closeRel >= 0 && (nextTok < 0 || closeRel < nextTok) {
+				return raw, afterObj + closeRel + len(olalaArgsClose)
+			}
+			return raw, afterObj
+		}
+		if hitArgsClose {
+			return raw, afterObj + len(olalaArgsClose)
+		}
+		return raw, afterObj
+	}
+
+	closeRel := strings.Index(s[start:], olalaArgsClose)
+	_, nextTok := nextOlalaCallToken(s[start:])
+	if closeRel >= 0 && (nextTok < 0 || closeRel < nextTok) {
+		return strings.TrimSpace(s[start : start+closeRel]), start + closeRel + len(olalaArgsClose)
+	}
+	if nextTok >= 0 {
+		return strings.TrimSpace(s[start : start+nextTok]), start + nextTok
+	}
+	return strings.TrimSpace(s[start:]), len(s)
+}
+
+// scanOlalaJSONObject scans a JSON object starting at s[0] while skipping string contents.
+// Truncated objects stop at the first closing or next call tag outside a string.
+func scanOlalaJSONObject(s string) (end int, complete bool, hitArgsClose bool) {
+	depth := 0
+	inString := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if inString {
+			if c == '\\' {
+				i++
+			} else if c == '"' {
+				inString = false
+			}
 			continue
 		}
-		args := map[string]string{}
-		if _, raw, ok := strings.Cut(body, "<arguments>"); ok {
-			raw, _, _ = strings.Cut(raw, "</arguments>")
-			args = unmarshalJSONArgs(json.RawMessage(repairJSON(strings.TrimSpace(raw))))
+		switch c {
+		case '"':
+			inString = true
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return i + 1, true, false
+			}
+		case '<':
+			if strings.HasPrefix(s[i:], olalaArgsClose) {
+				return i, false, true
+			}
+			if strings.HasPrefix(s[i:], olalaCallClose) ||
+				strings.HasPrefix(s[i:], olalaToolCallsEnd) ||
+				strings.HasPrefix(s[i:], olalaNameOpen) ||
+				olalaCallOpenLen(s[i:]) > 0 {
+				return i, false, false
+			}
 		}
-		calls = append(calls, ToolCall{
-			Type:     "function",
-			Function: ToolFunction{Name: name, Arguments: args},
-		})
 	}
+	return len(s), false, false
+}
+
+func findOlalaCallOpen(s string) (start, bodyStart int) {
+	offset := 0
+	for {
+		rel := strings.Index(s[offset:], olalaCallOpen)
+		if rel < 0 {
+			return -1, -1
+		}
+		start = offset + rel
+		if n := olalaCallOpenLen(s[start:]); n > 0 {
+			return start, start + n
+		}
+		offset = start + len(olalaCallOpen)
+	}
+}
+
+func olalaCallOpenLen(s string) int {
+	if !strings.HasPrefix(s, olalaCallOpen) || len(s) <= len(olalaCallOpen) {
+		return 0
+	}
+	c := s[len(olalaCallOpen)]
+	if c == '>' {
+		return len(olalaCallOpen) + 1
+	}
+	if !isASCIIWhitespace(c) {
+		return 0
+	}
+	quote := byte(0)
+	for i := len(olalaCallOpen) + 1; i < len(s); i++ {
+		ch := s[i]
+		if quote != 0 {
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			quote = ch
+			continue
+		}
+		if ch == '<' {
+			return 0
+		}
+		if ch == '>' {
+			return i + 1
+		}
+	}
+	return 0
+}
+
+func isASCIIWhitespace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
 }
