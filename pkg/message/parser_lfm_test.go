@@ -272,3 +272,251 @@ func TestParseLFMToolCalls_TruncatedJSONArray(t *testing.T) {
 		t.Errorf("got %+v, want get_weather(location=NYC)", calls[0])
 	}
 }
+
+func TestParseLFMToolCalls_MarkersInsideStrings(t *testing.T) {
+	tests := []struct {
+		name     string
+		response string
+		wantName string
+		wantArgs map[string]string
+		wantText string
+	}{
+		{
+			name:     "python double-quoted string with markers and escapes",
+			response: `Before. <|tool_call_start|>[write_doc(doc="say \"<|tool_call_start|>[fake()]<|tool_call_end|>\"", path="C:\\tmp\\", ok=True)]<|tool_call_end|> After.`,
+			wantName: "write_doc",
+			wantArgs: map[string]string{
+				"doc":  `say "<|tool_call_start|>[fake()]<|tool_call_end|>"`,
+				"path": `C:\tmp\`,
+				"ok":   "true",
+			},
+			wantText: "Before.  After.",
+		},
+		{
+			name:     "python triple-quoted string with markers",
+			response: `<|tool_call_start|>[write_doc(doc="""<|tool_call_start|>[fake()]<|tool_call_end|>""", ok=True)]<|tool_call_end|> After.`,
+			wantName: "write_doc",
+			wantArgs: map[string]string{
+				"doc": `<|tool_call_start|>[fake()]<|tool_call_end|>`,
+				"ok":  "true",
+			},
+			wantText: "After.",
+		},
+		{
+			name:     "json array with markers and escapes",
+			response: `<|tool_call_start|>[{"name": "write_doc", "arguments": {"doc": "<|tool_call_start|><|tool_call_end|>", "quoted": "say \"<|tool_call_end|>\"", "path": "C:\\tmp\\"}}]<|tool_call_end|> After.`,
+			wantName: "write_doc",
+			wantArgs: map[string]string{
+				"doc":    "<|tool_call_start|><|tool_call_end|>",
+				"quoted": `say "<|tool_call_end|>"`,
+				"path":   `C:\tmp\`,
+			},
+			wantText: "After.",
+		},
+		{
+			name:     "json object with markers",
+			response: `<|tool_call_start|>{"name": "write_doc", "arguments": {"doc": "<|tool_call_end|>"}}<|tool_call_end|> After.`,
+			wantName: "write_doc",
+			wantArgs: map[string]string{
+				"doc": "<|tool_call_end|>",
+			},
+			wantText: "After.",
+		},
+		{
+			name:     "unclosed python block with embedded end marker",
+			response: `Before. <|tool_call_start|>[write_doc(doc="a <|tool_call_end|> b")]`,
+			wantName: "write_doc",
+			wantArgs: map[string]string{
+				"doc": "a <|tool_call_end|> b",
+			},
+			wantText: "Before.",
+		},
+		{
+			name:     "truncated json array with embedded end marker",
+			response: `Before. <|tool_call_start|>[{"name": "write_doc", "arguments": {"doc": "a <|tool_call_end|> b"}}`,
+			wantName: "write_doc",
+			wantArgs: map[string]string{
+				"doc": "a <|tool_call_end|> b",
+			},
+			wantText: "Before.",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := ParseToolCalls(tt.response)
+			if len(calls) != 1 {
+				t.Fatalf("expected 1 call, got %d (%+v)", len(calls), calls)
+			}
+			if calls[0].Function.Name != tt.wantName {
+				t.Errorf("name: got %q, want %q", calls[0].Function.Name, tt.wantName)
+			}
+			for k, want := range tt.wantArgs {
+				if got := calls[0].Function.Arguments[k]; got != want {
+					t.Errorf("arg %q: got %q, want %q", k, got, want)
+				}
+			}
+			if got := StripMarkup(tt.response); got != tt.wantText {
+				t.Errorf("StripMarkup: got %q, want %q", got, tt.wantText)
+			}
+		})
+	}
+}
+
+func TestParseLFMToolCalls_MissingEndTagBeforeNextStart(t *testing.T) {
+	tests := []struct {
+		name     string
+		response string
+		wantText string
+	}{
+		{
+			name:     "python blocks missing first end tag",
+			response: `<|tool_call_start|>[speak(text="hi")]<|tool_call_start|>[move(angle=90)]<|tool_call_end|> Done.`,
+			wantText: "Done.",
+		},
+		{
+			name:     "json blocks missing first end tag",
+			response: `<|tool_call_start|>{"name":"speak","arguments":{"text":"hi"}}<|tool_call_start|>{"name":"move","arguments":{"angle":90}}<|tool_call_end|> Done.`,
+			wantText: "Done.",
+		},
+		{
+			name:     "truncated json block missing first end tag",
+			response: `<|tool_call_start|>{"name":"speak","arguments":{"text":"hi"}<|tool_call_start|>{"name":"move","arguments":{"angle":90}}<|tool_call_end|> Done.`,
+			wantText: "Done.",
+		},
+		{
+			name:     "python blocks both unclosed strips trailing blocks",
+			response: `Before. <|tool_call_start|>[speak(text="hi")]<|tool_call_start|>[move(angle=90)]`,
+			wantText: "Before.",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := ParseToolCalls(tt.response)
+			if len(calls) != 2 {
+				t.Fatalf("expected 2 calls, got %d (%+v)", len(calls), calls)
+			}
+			if calls[0].Function.Name != "speak" || calls[0].Function.Arguments["text"] != "hi" {
+				t.Errorf("call[0]: got %+v", calls[0])
+			}
+			if calls[1].Function.Name != "move" || calls[1].Function.Arguments["angle"] != "90" {
+				t.Errorf("call[1]: got %+v", calls[1])
+			}
+			if got := StripMarkup(tt.response); got != tt.wantText {
+				t.Errorf("StripMarkup: got %q, want %q", got, tt.wantText)
+			}
+		})
+	}
+}
+
+func TestParseLFMToolCalls_TruncatedNestedListArg(t *testing.T) {
+	response := `<|tool_call_start|>[move(tags=["a", "b"]`
+	calls := ParseToolCalls(response)
+	if len(calls) != 1 {
+		t.Fatalf("expected 1 call, got %d (%+v)", len(calls), calls)
+	}
+	if calls[0].Function.Name != "move" || calls[0].Function.Arguments["tags"] != `["a", "b"]` {
+		t.Errorf("got %+v, want move(tags=[\"a\", \"b\"])", calls[0])
+	}
+}
+
+func TestParseLFMToolCalls_UnclosedStringFallsBack(t *testing.T) {
+	tests := []struct {
+		name      string
+		response  string
+		wantCalls []string
+		wantB     string
+		wantText  string
+	}{
+		{
+			name:      "python unclosed string preserves later call and trailing text",
+			response:  `<|tool_call_start|>[f(a="x]<|tool_call_end|><|tool_call_start|>[g(b=2)]<|tool_call_end|> after`,
+			wantCalls: []string{"f", "g"},
+			wantB:     "2",
+			wantText:  "after",
+		},
+		{
+			name:      "python unclosed string before quoted later call",
+			response:  `<|tool_call_start|>[f(a="x]<|tool_call_end|><|tool_call_start|>[g(b="2")]<|tool_call_end|> after`,
+			wantCalls: []string{"f", "g"},
+			wantB:     "2",
+			wantText:  "after",
+		},
+		{
+			name:      "python unclosed string preserves trailing quote and comma",
+			response:  `<|tool_call_start|>[f(a="x]<|tool_call_end|> a 12", wide`,
+			wantCalls: []string{"f"},
+			wantText:  `a 12", wide`,
+		},
+		{
+			name:      "python unclosed string before zero-arg call and trailing quote comma",
+			response:  `<|tool_call_start|>[f(a="x]<|tool_call_end|><|tool_call_start|>[g()]<|tool_call_end|> a 12", wide`,
+			wantCalls: []string{"f", "g"},
+			wantText:  `a 12", wide`,
+		},
+		{
+			name:      "python unclosed single-quoted string before apostrophe prose",
+			response:  `<|tool_call_start|>[f(a='x]<|tool_call_end|> it's done`,
+			wantCalls: []string{"f"},
+			wantText:  "it's done",
+		},
+		{
+			name:      "python unclosed triple-quoted string preserves later call",
+			response:  `<|tool_call_start|>[f(a="""x]<|tool_call_end|><|tool_call_start|>[g(b=2)]<|tool_call_end|> after`,
+			wantCalls: []string{"f", "g"},
+			wantB:     "2",
+			wantText:  "after",
+		},
+		{
+			name:      "json unclosed string preserves later call and trailing text",
+			response:  `<|tool_call_start|>{"name":"f","arguments":{"a":"x}}<|tool_call_end|><|tool_call_start|>{"name":"g","arguments":{"b":2}}<|tool_call_end|> after`,
+			wantCalls: []string{"g"},
+			wantB:     "2",
+			wantText:  "after",
+		},
+		{
+			name:      "json unclosed string preserves trailing quote and comma",
+			response:  `<|tool_call_start|>{"name":"f","arguments":{"a":"x}}<|tool_call_end|> a 12", wide`,
+			wantCalls: nil,
+			wantText:  `a 12", wide`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := ParseToolCalls(tt.response)
+			if len(calls) != len(tt.wantCalls) {
+				t.Fatalf("expected %d calls, got %d (%+v)", len(tt.wantCalls), len(calls), calls)
+			}
+			for i, wantName := range tt.wantCalls {
+				if calls[i].Function.Name != wantName {
+					t.Errorf("call[%d] name: got %q, want %q", i, calls[i].Function.Name, wantName)
+				}
+			}
+			if tt.wantB != "" {
+				last := calls[len(calls)-1]
+				if last.Function.Arguments["b"] != tt.wantB {
+					t.Errorf("last call b: got %q, want %q (%+v)", last.Function.Arguments["b"], tt.wantB, last)
+				}
+			}
+			if got := StripMarkup(tt.response); got != tt.wantText {
+				t.Errorf("StripMarkup: got %q, want %q", got, tt.wantText)
+			}
+		})
+	}
+}
+
+func FuzzParseLFMToolCalls(f *testing.F) {
+	f.Add(`<|tool_call_start|>[get_weather(location="NYC")]<|tool_call_end|>`)
+	f.Add(`<|tool_call_start|>[write_doc(doc="<|tool_call_end|>", ok=True)]<|tool_call_end|> After.`)
+	f.Add(`<|tool_call_start|>[f(a="x]<|tool_call_end|> a 12", wide`)
+	f.Add(`<|tool_call_start|>{"name":"f","arguments":{"a":"x}}<|tool_call_end|> a 12", wide`)
+	f.Add(`<|tool_call_start|>[speak(text="hi")]<|tool_call_start|>[move(angle=90)]<|tool_call_end|>`)
+	f.Fuzz(func(t *testing.T, s string) {
+		parseLFMToolCalls(s)
+		stripLFMToolCallBlocks(s)
+		ParseToolCalls(s)
+		StripMarkup(s)
+	})
+}
