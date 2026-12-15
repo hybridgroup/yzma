@@ -66,6 +66,8 @@ var (
 	ErrBatchExtNoPoolSpan = errors.New("llama_batch_ext_set_pool_span not found in library")
 	// ErrBatchExtNoAttnScope means the llama.cpp library does not export llama_batch_ext_set_attn_scope.
 	ErrBatchExtNoAttnScope = errors.New("llama_batch_ext_set_attn_scope not found in library")
+	// ErrNoNSpansMax means the llama.cpp library does not export llama_n_spans_max.
+	ErrNoNSpansMax = errors.New("llama_n_spans_max not found in library")
 
 	errInvalidBatchExt = errors.New("invalid extended batch")
 )
@@ -139,6 +141,10 @@ var (
 	// LLAMA_API float * llama_get_embeddings_pool_span(struct llama_context * ctx, int32_t span);
 	getEmbeddingsPoolSpanFunc ffi.Fun
 	hasPoolSpan               bool
+
+	// LLAMA_API uint32_t llama_n_spans_max(const struct llama_context * ctx);
+	nSpansMaxFunc ffi.Fun
+	hasNSpansMax  bool
 
 	// LLAMA_API bool llama_batch_ext_set_attn_scope(struct llama_batch_ext * batch, int32_t idx, int32_t scope);
 	batchExtSetAttnScopeFunc ffi.Fun
@@ -241,6 +247,12 @@ func loadBatchExtFuncs(lib loader.Lib) error {
 			"_Z30llama_get_embeddings_pool_spanP13llama_contexti",
 			"?llama_get_embeddings_pool_span@@YAPEAMPEAUllama_context@@H@Z",
 		}, &ffi.TypePointer, &ffi.TypePointer, &ffi.TypeSint32)
+
+	hasNSpansMax = prepStaging(lib, &nSpansMaxFunc, []string{
+		"llama_n_spans_max",
+		"_Z17llama_n_spans_maxPK13llama_context",
+		"?llama_n_spans_max@@YAIPEBUllama_context@@@Z",
+	}, &ffi.TypeUint32, &ffi.TypePointer)
 
 	hasBatchExtSetAttnScope = prepStaging(lib, &batchExtSetAttnScopeFunc, []string{
 		"llama_batch_ext_set_attn_scope",
@@ -533,6 +545,21 @@ func GetEmbeddingsPoolSpan(ctx Context, span int32, n int32) ([]float32, error) 
 	}
 
 	return unsafe.Slice(result, n), nil
+}
+
+// NSpansMax returns the most pool spans that one microbatch of the context accepts.
+// It returns [ErrNoNSpansMax] when the library does not have the function.
+func NSpansMax(ctx Context) (uint32, error) {
+	if ctx == 0 {
+		return 0, errInvalidContext
+	}
+	if !hasNSpansMax {
+		return 0, ErrNoNSpansMax
+	}
+	var result ffi.Arg
+	nSpansMaxFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&ctx))
+
+	return uint32(result), nil
 }
 
 // Process encodes or decodes the batch. The return values are the same as [Decode].
