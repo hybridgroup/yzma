@@ -131,8 +131,10 @@ const (
 	GGMLTypeQ2_0 GGMLType = 42
 	// GGML_TYPE_F8_E4M3
 	GGMLTypeF8_E4M3 GGMLType = 43
+	// GGML_TYPE_PTQ1_0
+	GGMLTypePTQ1_0 GGMLType = 143
 	// GGML_TYPE_COUNT
-	GGMLTypeCOUNT GGMLType = 44
+	GGMLTypeCOUNT GGMLType = 144
 )
 
 // String returns the name of the tensor type, for example "q4_K".
