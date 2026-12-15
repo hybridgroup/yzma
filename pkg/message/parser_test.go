@@ -1,6 +1,7 @@
 package message
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -981,6 +982,116 @@ func TestParseToolCalls_InlineJSON_SpacingAndKeyOrder(t *testing.T) {
 			}
 			if got := StripMarkup(tt.response); got != tt.wantText {
 				t.Errorf("StripMarkup: got %q, want %q", got, tt.wantText)
+			}
+		})
+	}
+}
+
+func TestParseToolCalls_InlineJSON_NestedToolCalls(t *testing.T) {
+	tests := []struct {
+		name     string
+		response string
+		wantName string
+		wantArgK string
+		wantArgV string
+		wantText string
+	}{
+		{
+			name:     "nested inside tool_calls envelope",
+			response: `{"tool_calls":[{"name":"get","arguments":{"a":1}}]}`,
+			wantName: "get",
+			wantArgK: "a",
+			wantArgV: "1",
+			wantText: `{"tool_calls":[]}`,
+		},
+		{
+			name:     "nested with arguments key before name",
+			response: `{"tool_calls":[{"arguments":{"a":1},"name":"get"}]}`,
+			wantName: "get",
+			wantArgK: "a",
+			wantArgV: "1",
+			wantText: `{"tool_calls":[]}`,
+		},
+		{
+			name:     "nested inside outer object that also has name key",
+			response: `{"name":"wrapper","calls":[{"name":"get","args":{"a":1}}]}`,
+			wantName: "get",
+			wantArgK: "a",
+			wantArgV: "1",
+			wantText: `{"name":"wrapper","calls":[]}`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := ParseToolCalls(tt.response)
+			if len(calls) != 1 || calls[0].Function.Name != tt.wantName || calls[0].Function.Arguments[tt.wantArgK] != tt.wantArgV {
+				t.Fatalf("ParseToolCalls: got %+v, want %s(%s=%s)", calls, tt.wantName, tt.wantArgK, tt.wantArgV)
+			}
+			if got := StripMarkup(tt.response); got != tt.wantText {
+				t.Errorf("StripMarkup: got %q, want %q", got, tt.wantText)
+			}
+		})
+	}
+}
+
+func TestParseToolCalls_InlineJSON_ManyUnclosedBraces(t *testing.T) {
+	cases := []struct {
+		name      string
+		input     string
+		wantCalls int
+		wantStrip string
+	}{
+		{
+			name:      "20000 unclosed braces",
+			input:     strings.Repeat("{", 20000),
+			wantCalls: 0,
+			wantStrip: strings.Repeat("{", 20000),
+		},
+		{
+			name:      "unclosed brace followed by 20000 brace pairs",
+			input:     "{" + strings.Repeat("{a}", 20000),
+			wantCalls: 0,
+			wantStrip: "{" + strings.Repeat("{a}", 20000),
+		},
+		{
+			name:      "20000 unclosed name prefixes followed by valid inline call",
+			input:     strings.Repeat(`{"name":`, 20000) + `{"name":"get","args":{"a":1}}`,
+			wantCalls: 1,
+			wantStrip: strings.Repeat(`{"name":`, 20000),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := ParseToolCalls(tc.input)
+			if len(calls) != tc.wantCalls {
+				t.Fatalf("expected %d calls, got %d", tc.wantCalls, len(calls))
+			}
+			if tc.wantCalls == 1 && (calls[0].Function.Name != "get" || calls[0].Function.Arguments["a"] != "1") {
+				t.Errorf("call[0]: got %+v, want get(a=1)", calls[0])
+			}
+			if got := StripMarkup(tc.input); got != tc.wantStrip {
+				t.Errorf("StripMarkup len=%d, want len=%d", len(got), len(tc.wantStrip))
+			}
+		})
+	}
+}
+
+func BenchmarkInlineJSON_UnclosedBraces(b *testing.B) {
+	inputs := []struct {
+		name string
+		text string
+	}{
+		{"20k_unclosed_braces", strings.Repeat("{", 20000)},
+		{"brace_plus_20k_pairs", "{" + strings.Repeat("{a}", 20000)},
+		{"20k_unclosed_name_plus_call", strings.Repeat(`{"name":`, 20000) + `{"name":"get","args":{"a":1}}`},
+	}
+	for _, in := range inputs {
+		b.Run(in.name, func(b *testing.B) {
+			for i := 0; i < b.N; i++ {
+				_ = ParseToolCalls(in.text)
+				_ = StripMarkup(in.text)
 			}
 		})
 	}
