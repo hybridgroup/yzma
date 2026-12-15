@@ -408,7 +408,7 @@ func TestDefaultResolverROCmTaggedRelease(t *testing.T) {
 	}
 }
 
-// llama.cpp changed the OpenVINO version in its asset names at builds b11024, b11374, and b12948.
+// llama.cpp changed the OpenVINO version in its asset names at builds b11024, b11374, b12948, and b13197.
 func TestDefaultResolverOpenVINONaming(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -436,6 +436,14 @@ func TestDefaultResolverOpenVINONaming(t *testing.T) {
 		{"windows at 2026.5", Windows, "b12948", "llama-b12948-bin-win-openvino-2026.5-x64.zip"},
 		{"windows after 2026.5", Windows, "b12949", "llama-b12949-bin-win-openvino-2026.5-x64.zip"},
 		{"windows b12972", Windows, "b12972", "llama-b12972-bin-win-openvino-2026.5-x64.zip"},
+		{"linux before 2026.5.1", Linux, "b13196", "llama-b13196-bin-ubuntu-openvino-2026.5-x64.tar.gz"},
+		{"linux b13171", Linux, "b13171", "llama-b13171-bin-ubuntu-openvino-2026.5-x64.tar.gz"},
+		{"linux at 2026.5.1", Linux, "b13197", "llama-b13197-bin-ubuntu-openvino-2026.5.1-x64.tar.gz"},
+		{"linux b13331", Linux, "b13331", "llama-b13331-bin-ubuntu-openvino-2026.5.1-x64.tar.gz"},
+		{"windows before 2026.5.1", Windows, "b13196", "llama-b13196-bin-win-openvino-2026.5-x64.zip"},
+		{"windows b13171", Windows, "b13171", "llama-b13171-bin-win-openvino-2026.5-x64.zip"},
+		{"windows at 2026.5.1", Windows, "b13197", "llama-b13197-bin-win-openvino-2026.5.1-x64.zip"},
+		{"windows b13331", Windows, "b13331", "llama-b13331-bin-win-openvino-2026.5.1-x64.zip"},
 	}
 
 	for _, tt := range tests {
@@ -475,6 +483,10 @@ func TestDefaultResolverOpenVINOTaggedRelease(t *testing.T) {
 		{"windows at 2026.5", Windows, "b12948", "llama-b12948-bin-win-openvino-2026.5-x64.zip"},
 		{"linux b12972", Linux, "b12972", "llama-b12972-bin-ubuntu-openvino-2026.5-x64.tar.gz"},
 		{"windows b12972", Windows, "b12972", "llama-b12972-bin-win-openvino-2026.5-x64.zip"},
+		{"linux b13171", Linux, "b13171", "llama-b13171-bin-ubuntu-openvino-2026.5-x64.tar.gz"},
+		{"windows b13171", Windows, "b13171", "llama-b13171-bin-win-openvino-2026.5-x64.zip"},
+		{"linux b13331", Linux, "b13331", "llama-b13331-bin-ubuntu-openvino-2026.5.1-x64.tar.gz"},
+		{"windows b13331", Windows, "b13331", "llama-b13331-bin-win-openvino-2026.5.1-x64.zip"},
 	}
 
 	for _, tt := range tests {

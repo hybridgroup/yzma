@@ -203,12 +203,13 @@ const (
 	openvino20264Build  = 11024
 	openvino202641Build = 11374
 	openvino20265Build  = 12948
+	openvino202651Build = 13197
 )
 
 // openvinoVersion reports the OpenVINO version in the asset names for tag. A tag that
 // is not a nightly build gets the newest version.
 func openvinoVersion(tag string) string {
-	const current = "2026.5"
+	const current = "2026.5.1"
 	if !nightlyPattern.MatchString(tag) {
 		return current
 	}
@@ -223,6 +224,8 @@ func openvinoVersion(tag string) string {
 		return "2026.4"
 	case build < openvino20265Build:
 		return "2026.4.1"
+	case build < openvino202651Build:
+		return "2026.5"
 	default:
 		return current
 	}
