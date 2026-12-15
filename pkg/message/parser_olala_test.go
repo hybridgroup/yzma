@@ -175,9 +175,11 @@ func TestParseOlalaToolCalls_PrefixTagsIgnored(t *testing.T) {
 func TestParseOlalaToolCalls_TagsInsideJSONArguments(t *testing.T) {
 	wantExample := `<call id="x"><name>fake</name><arguments>{}</arguments></call>`
 	wantClose := `</arguments></call></toolcalls>`
+	wantPath := `C:\tmp\`
+	wantQuoted := `say "</arguments></call></toolcalls>"`
 	response := `<|channel_end|><|channel_start|>tools<|content|><toolcalls>` +
 		`<call id="call_0"><name>write_doc</name>` +
-		`<arguments>{"example": "<call id=\"x\"><name>fake</name><arguments>{}</arguments></call>", "close": "</arguments></call></toolcalls>"}</arguments></call>` +
+		`<arguments>{"example": "<call id=\"x\"><name>fake</name><arguments>{}</arguments></call>", "close": "</arguments></call></toolcalls>", "path": "C:\\tmp\\", "quoted": "say \"</arguments></call></toolcalls>\""}</arguments></call>` +
 		`<call id="call_1"><name>ping</name><arguments>{"ok": true}</arguments></call>` +
 		`</toolcalls><|channel_end|>`
 
@@ -194,8 +196,79 @@ func TestParseOlalaToolCalls_TagsInsideJSONArguments(t *testing.T) {
 	if calls[0].Function.Arguments["close"] != wantClose {
 		t.Errorf("close: got %q, want %q", calls[0].Function.Arguments["close"], wantClose)
 	}
+	if calls[0].Function.Arguments["path"] != wantPath {
+		t.Errorf("path: got %q, want %q", calls[0].Function.Arguments["path"], wantPath)
+	}
+	if calls[0].Function.Arguments["quoted"] != wantQuoted {
+		t.Errorf("quoted: got %q, want %q", calls[0].Function.Arguments["quoted"], wantQuoted)
+	}
 	if calls[1].Function.Name != "ping" || calls[1].Function.Arguments["ok"] != "true" {
 		t.Errorf("second call: got %+v", calls[1])
+	}
+}
+
+func TestParseOlalaToolCalls_UnclosedJSONStringFallsBack(t *testing.T) {
+	tests := []struct {
+		name      string
+		response  string
+		wantCalls []string
+		wantB     string
+		wantText  string
+	}{
+		{
+			name:      "unclosed string cuts at closing arguments tag",
+			response:  `<toolcalls><call><name>f</name><arguments>{"a":"x</arguments></call><call><name>g</name><arguments>{"b":2}</arguments></call></toolcalls> after`,
+			wantCalls: []string{"f", "g"},
+			wantB:     "2",
+			wantText:  "after",
+		},
+		{
+			name:      "unclosed string without closing arguments tag cuts at closing call tag",
+			response:  `<toolcalls><call><name>f</name><arguments>{"a":"x</call><call><name>g</name><arguments>{"b":2}</arguments></call></toolcalls> after`,
+			wantCalls: []string{"f", "g"},
+			wantB:     "2",
+			wantText:  "after",
+		},
+		{
+			name:      "unclosed string without call close cuts at closing toolcalls tag",
+			response:  `<toolcalls><call><name>f</name><arguments>{"a":"x</toolcalls> after`,
+			wantCalls: []string{"f"},
+			wantText:  "after",
+		},
+		{
+			name:      "unclosed string followed by escaped quotes and brace in later call",
+			response:  `<toolcalls><call><name>f</name><arguments>{"a":"x</arguments></call><call><name>g</name><arguments>{"b":"say \"hi}\""}</arguments></call></toolcalls> after`,
+			wantCalls: []string{"f", "g"},
+			wantB:     `say "hi}"`,
+			wantText:  "after",
+		},
+		{
+			name:      "unclosed string with odd quote in trailing text",
+			response:  `<toolcalls><call><name>f</name><arguments>{"a":"x</arguments></call><call><name>g</name><arguments>{"b":2}</arguments></call></toolcalls> after 5" wide`,
+			wantCalls: []string{"f", "g"},
+			wantB:     "2",
+			wantText:  `after 5" wide`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := ParseToolCalls(tt.response)
+			if len(calls) != len(tt.wantCalls) {
+				t.Fatalf("expected %d calls, got %d (%+v)", len(tt.wantCalls), len(calls), calls)
+			}
+			for i, wantName := range tt.wantCalls {
+				if calls[i].Function.Name != wantName {
+					t.Errorf("call[%d] name: got %q, want %q", i, calls[i].Function.Name, wantName)
+				}
+			}
+			if tt.wantB != "" && calls[1].Function.Arguments["b"] != tt.wantB {
+				t.Errorf("second call b: got %q, want %q (%+v)", calls[1].Function.Arguments["b"], tt.wantB, calls[1])
+			}
+			if got := StripMarkup(tt.response); got != tt.wantText {
+				t.Errorf("StripMarkup: got %q, want %q", got, tt.wantText)
+			}
+		})
 	}
 }
 
@@ -300,13 +373,18 @@ func TestStripMarkup_Olala(t *testing.T) {
 		},
 		{
 			name: "bare toolcalls with closing tag inside json argument stripped",
-			in:   `Before. <toolcalls><call id="call_0"><name>write</name><arguments>{"doc": "</toolcalls>", "inner": "<call><name>x</name></call>"}</arguments></call></toolcalls> After.`,
+			in:   `Before. <toolcalls><call id="call_0"><name>write</name><arguments>{"doc": "</toolcalls>", "inner": "<call><name>x</name></call>", "escaped": "a\\ \"</toolcalls>\""}</arguments></call></toolcalls> After.`,
 			want: "Before.  After.",
 		},
 		{
 			name: "bare toolcalls with missing call close tag stripped",
 			in:   `<toolcalls><call id="call_0"><name>look</name><arguments>{"where": "left"}</arguments></toolcalls>Done.`,
 			want: "Done.",
+		},
+		{
+			name: "bare toolcalls with unclosed json string preserves trailing text",
+			in:   `<toolcalls><call><name>f</name><arguments>{"a":"x</arguments></call><call><name>g</name><arguments>{"b":2}</arguments></call></toolcalls> after`,
+			want: "after",
 		},
 	}
 	for _, tt := range tests {
