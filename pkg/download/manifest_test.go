@@ -12,6 +12,7 @@ package download
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -71,6 +72,12 @@ func releaseHasOpenVINO(assets map[string]bool) bool {
 	return false
 }
 
+// releaseHasMacOSX64 reports whether a release publishes a macOS x64 asset.
+// llama.cpp stopped publishing one at b13190.
+func releaseHasMacOSX64(tag string, assets map[string]bool) bool {
+	return assets[fmt.Sprintf("llama-%s-bin-macos-x64.tar.gz", tag)]
+}
+
 // TestDefaultResolverMatchesRelease catches upstream filename drift, which tests that
 // only assert hard-coded strings cannot see. It checks every target the built-in table
 // sends to the llama.cpp release page; the targets served by llama-cpp-builder are
@@ -108,7 +115,6 @@ func TestDefaultResolverMatchesRelease(t *testing.T) {
 		{Arch: AMD64, OS: Trixie, Processor: Vulkan},
 		{Arch: ARM64, OS: Darwin, Processor: Metal},
 		{Arch: ARM64, OS: Darwin, Processor: CPU},
-		{Arch: AMD64, OS: Darwin, Processor: CPU},
 		{Arch: AMD64, OS: Windows, Processor: CPU},
 		{Arch: ARM64, OS: Windows, Processor: CPU},
 		{Arch: AMD64, OS: Windows, Processor: CUDA},
@@ -120,6 +126,13 @@ func TestDefaultResolverMatchesRelease(t *testing.T) {
 			Target{Arch: AMD64, OS: Linux, Processor: OpenVINO},
 			Target{Arch: AMD64, OS: Windows, Processor: OpenVINO},
 		)
+	}
+
+	macOSX64 := Target{Arch: AMD64, OS: Darwin, Processor: CPU, Version: tag}
+	if releaseHasMacOSX64(tag, assets) {
+		targets = append(targets, macOSX64)
+	} else if _, err := DefaultResolver.Resolve(macOSX64); !errors.Is(err, ErrUnsupportedTarget) {
+		t.Errorf("release %s publishes no macOS x64 asset, but Resolve() error = %v", tag, err)
 	}
 
 	const releasePrefix = "https://github.com/ggml-org/llama.cpp/releases/download/"

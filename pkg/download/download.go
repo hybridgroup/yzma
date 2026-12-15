@@ -19,12 +19,13 @@ import (
 )
 
 var (
-	ErrUnknownArch      = errors.New("unknown architecture")
-	ErrUnknownOS        = errors.New("unknown OS")
-	ErrUnknownProcessor = errors.New("unknown processor")
-	ErrInvalidVersion   = errors.New("invalid version")
-	ErrFileNotFound     = errors.New("could not download file: the requested llama.cpp version may still be building for your platform.")
-	ErrUnsafeArchive    = errors.New("unsafe archive")
+	ErrUnknownArch       = errors.New("unknown architecture")
+	ErrUnknownOS         = errors.New("unknown OS")
+	ErrUnknownProcessor  = errors.New("unknown processor")
+	ErrInvalidVersion    = errors.New("invalid version")
+	ErrFileNotFound      = errors.New("could not download file: the requested llama.cpp version may still be building for your platform.")
+	ErrUnsafeArchive     = errors.New("unsafe archive")
+	ErrUnsupportedTarget = errors.New("no precompiled binaries for this target")
 )
 
 var (
