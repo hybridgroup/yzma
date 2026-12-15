@@ -1,6 +1,7 @@
 package message
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -396,5 +397,113 @@ func TestStripMarkup_GPT_DoesNotGlueAdjacentTokens(t *testing.T) {
 	want := `foo.bar<|message|>{"x":1}`
 	if got != want {
 		t.Errorf("StripMarkup: got %q, want %q", got, want)
+	}
+}
+
+func TestParseGPTToolCalls_UnclosedJSONStringFallsBack(t *testing.T) {
+	tests := []struct {
+		name      string
+		input     string
+		wantCalls []ToolCall
+		wantStrip string
+		wantAfter string
+	}{
+		{
+			name:  "unclosed_string_before_next_call_numeric_arg",
+			input: `Pre. .f <|message|>{"a":"x .g <|message|>{"b":2} Done.`,
+			wantCalls: []ToolCall{
+				{Type: "function", Function: ToolFunction{Name: "f", Arguments: map[string]string{}}},
+				{Type: "function", Function: ToolFunction{Name: "g", Arguments: map[string]string{"b": "2"}}},
+			},
+			wantStrip: "Pre.  Done.",
+			wantAfter: "Done.",
+		},
+		{
+			name:  "unclosed_string_before_next_call_string_arg",
+			input: `Pre. .f <|message|>{"a":"x .g <|message|>{"b":"1"} Done.`,
+			wantCalls: []ToolCall{
+				{Type: "function", Function: ToolFunction{Name: "f", Arguments: map[string]string{}}},
+				{Type: "function", Function: ToolFunction{Name: "g", Arguments: map[string]string{"b": "1"}}},
+			},
+			wantStrip: "Pre.  Done.",
+			wantAfter: "Done.",
+		},
+		{
+			name:  "unclosed_string_before_harmony_constrain_call",
+			input: `.f <|message|>{"a":"x .g <|constrain|>json<|message|>{"b":"1"} Done.`,
+			wantCalls: []ToolCall{
+				{Type: "function", Function: ToolFunction{Name: "f", Arguments: map[string]string{}}},
+				{Type: "function", Function: ToolFunction{Name: "g", Arguments: map[string]string{"b": "1"}}},
+			},
+			wantStrip: "Done.",
+			wantAfter: "Done.",
+		},
+		{
+			name:  "unclosed_string_with_escaped_quote_before_next_call",
+			input: `.f <|message|>{"a":"say \"hi .g <|message|>{"b":2}`,
+			wantCalls: []ToolCall{
+				{Type: "function", Function: ToolFunction{Name: "f", Arguments: map[string]string{}}},
+				{Type: "function", Function: ToolFunction{Name: "g", Arguments: map[string]string{"b": "2"}}},
+			},
+			wantStrip: "",
+			wantAfter: "",
+		},
+		{
+			name:  "valid_truncated_json_with_embedded_marker_before_next_call",
+			input: `.echo <|message|>{"text":"has .x <|message|>{\"k\":1}" .g <|message|>{"b":2} Done.`,
+			wantCalls: []ToolCall{
+				{Type: "function", Function: ToolFunction{Name: "echo", Arguments: map[string]string{"text": `has .x <|message|>{"k":1}`}}},
+				{Type: "function", Function: ToolFunction{Name: "g", Arguments: map[string]string{"b": "2"}}},
+			},
+			wantStrip: "Done.",
+			wantAfter: "Done.",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := parseGPTToolCalls(tc.input)
+			if len(calls) != len(tc.wantCalls) {
+				t.Fatalf("parseGPTToolCalls: got %d calls (%+v), want %d", len(calls), calls, len(tc.wantCalls))
+			}
+			for i, want := range tc.wantCalls {
+				if calls[i].Function.Name != want.Function.Name {
+					t.Errorf("call[%d] name: got %q, want %q", i, calls[i].Function.Name, want.Function.Name)
+				}
+				if len(calls[i].Function.Arguments) != len(want.Function.Arguments) {
+					t.Errorf("call[%d] args: got %v, want %v", i, calls[i].Function.Arguments, want.Function.Arguments)
+					continue
+				}
+				for k, v := range want.Function.Arguments {
+					if calls[i].Function.Arguments[k] != v {
+						t.Errorf("call[%d] arg %q: got %q, want %q", i, k, calls[i].Function.Arguments[k], v)
+					}
+				}
+			}
+			if got := StripMarkup(tc.input); got != tc.wantStrip {
+				t.Errorf("StripMarkup: got %q, want %q", got, tc.wantStrip)
+			}
+			if got := TextAfterToolCalls(tc.input); got != tc.wantAfter {
+				t.Errorf("TextAfterToolCalls: got %q, want %q", got, tc.wantAfter)
+			}
+		})
+	}
+}
+
+func TestParseGPTToolCalls_ManyUnclosedStrings(t *testing.T) {
+	in := strings.Repeat(`.f <|message|>{"a":"x `, 2000) + `.g <|message|>{"b":"ok"} Done.`
+	calls := parseGPTToolCalls(in)
+	if len(calls) != 2001 {
+		t.Fatalf("parseGPTToolCalls: got %d calls, want 2001", len(calls))
+	}
+	last := calls[len(calls)-1]
+	if last.Function.Name != "g" || last.Function.Arguments["b"] != "ok" {
+		t.Errorf("last call: got %+v, want g(b=ok)", last)
+	}
+	if got := StripMarkup(in); got != "Done." {
+		t.Errorf("StripMarkup: got %q, want %q", got, "Done.")
+	}
+	if got := TextAfterToolCalls(in); got != "Done." {
+		t.Errorf("TextAfterToolCalls: got %q, want %q", got, "Done.")
 	}
 }

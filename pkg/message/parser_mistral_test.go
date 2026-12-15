@@ -1,6 +1,7 @@
 package message
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -305,4 +306,148 @@ func TestParseMistralToolCalls_MissingAndTruncatedArgs(t *testing.T) {
 			t.Errorf("call[1]: got %+v", calls[1])
 		}
 	})
+}
+
+func TestParseMistralToolCalls_UnclosedJSONStringFallsBack(t *testing.T) {
+	tests := []struct {
+		name      string
+		input     string
+		wantCalls []ToolCall
+		wantStrip string
+		wantAfter string
+	}{
+		{
+			name:  "unclosed_string_before_next_call_numeric_arg",
+			input: `[TOOL_CALLS]f[ARGS]{"a":"x[TOOL_CALLS]g[ARGS]{"b":2} Done.`,
+			wantCalls: []ToolCall{
+				{Type: "function", Function: ToolFunction{Name: "f", Arguments: map[string]string{}}},
+				{Type: "function", Function: ToolFunction{Name: "g", Arguments: map[string]string{"b": "2"}}},
+			},
+			wantStrip: "Done.",
+			wantAfter: "Done.",
+		},
+		{
+			name:  "unclosed_string_before_next_call_string_arg",
+			input: `[TOOL_CALLS]f[ARGS]{"a":"x[TOOL_CALLS]g[ARGS]{"b":"1"} Done.`,
+			wantCalls: []ToolCall{
+				{Type: "function", Function: ToolFunction{Name: "f", Arguments: map[string]string{}}},
+				{Type: "function", Function: ToolFunction{Name: "g", Arguments: map[string]string{"b": "1"}}},
+			},
+			wantStrip: "Done.",
+			wantAfter: "Done.",
+		},
+		{
+			name:  "unclosed_string_before_close_tag_with_trailing_quote_comma",
+			input: `[TOOL_CALLS]f[ARGS]{"a":"x[/TOOL_CALLS] a 12", wide`,
+			wantCalls: []ToolCall{
+				{Type: "function", Function: ToolFunction{Name: "f", Arguments: map[string]string{}}},
+			},
+			wantStrip: `a 12", wide`,
+			wantAfter: `a 12", wide`,
+		},
+		{
+			name:  "unclosed_string_before_close_tag_with_trailing_quote_brace",
+			input: `[TOOL_CALLS]f[ARGS]{"a":"x[/TOOL_CALLS] a 12", wide } after`,
+			wantCalls: []ToolCall{
+				{Type: "function", Function: ToolFunction{Name: "f", Arguments: map[string]string{}}},
+			},
+			wantStrip: `a 12", wide } after`,
+			wantAfter: `a 12", wide } after`,
+		},
+		{
+			name:  "unclosed_string_before_close_tag_then_second_call",
+			input: `[TOOL_CALLS]f[ARGS]{"a":"x[/TOOL_CALLS][TOOL_CALLS]g[ARGS]{"b":"1"} after`,
+			wantCalls: []ToolCall{
+				{Type: "function", Function: ToolFunction{Name: "f", Arguments: map[string]string{}}},
+				{Type: "function", Function: ToolFunction{Name: "g", Arguments: map[string]string{"b": "1"}}},
+			},
+			wantStrip: "after",
+			wantAfter: "after",
+		},
+		{
+			name:  "unclosed_string_before_close_tag_then_prose_and_second_call",
+			input: `[TOOL_CALLS]f[ARGS]{"a":"x[/TOOL_CALLS] a 12", wide [TOOL_CALLS]g[ARGS]{"b":2} Done.`,
+			wantCalls: []ToolCall{
+				{Type: "function", Function: ToolFunction{Name: "f", Arguments: map[string]string{}}},
+				{Type: "function", Function: ToolFunction{Name: "g", Arguments: map[string]string{"b": "2"}}},
+			},
+			wantStrip: `a 12", wide  Done.`,
+			wantAfter: "Done.",
+		},
+		{
+			name:  "valid_truncated_json_with_embedded_close_tag_and_second_call",
+			input: `[TOOL_CALLS]echo[ARGS]{"text":"ok [/TOOL_CALLS] \"q\""[TOOL_CALLS]g[ARGS]{"b":2} Done.`,
+			wantCalls: []ToolCall{
+				{Type: "function", Function: ToolFunction{Name: "echo", Arguments: map[string]string{"text": `ok [/TOOL_CALLS] "q"`}}},
+				{Type: "function", Function: ToolFunction{Name: "g", Arguments: map[string]string{"b": "2"}}},
+			},
+			wantStrip: "Done.",
+			wantAfter: "Done.",
+		},
+		{
+			name:  "valid_complete_json_with_embedded_markers_and_escapes",
+			input: `[TOOL_CALLS]echo[ARGS]{"text":"has [/TOOL_CALLS] and [TOOL_CALLS]h[ARGS]{\"k\":\"v\"}"} [/TOOL_CALLS] Tail.`,
+			wantCalls: []ToolCall{
+				{Type: "function", Function: ToolFunction{Name: "echo", Arguments: map[string]string{"text": `has [/TOOL_CALLS] and [TOOL_CALLS]h[ARGS]{"k":"v"}`}}},
+			},
+			wantStrip: "Tail.",
+			wantAfter: "Tail.",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := ParseToolCalls(tc.input)
+			if len(calls) != len(tc.wantCalls) {
+				t.Fatalf("ParseToolCalls: got %d calls (%+v), want %d", len(calls), calls, len(tc.wantCalls))
+			}
+			for i, want := range tc.wantCalls {
+				if calls[i].Function.Name != want.Function.Name {
+					t.Errorf("call[%d] name: got %q, want %q", i, calls[i].Function.Name, want.Function.Name)
+				}
+				if len(calls[i].Function.Arguments) != len(want.Function.Arguments) {
+					t.Errorf("call[%d] args: got %v, want %v", i, calls[i].Function.Arguments, want.Function.Arguments)
+					continue
+				}
+				for k, v := range want.Function.Arguments {
+					if calls[i].Function.Arguments[k] != v {
+						t.Errorf("call[%d] arg %q: got %q, want %q", i, k, calls[i].Function.Arguments[k], v)
+					}
+				}
+			}
+			if got := StripMarkup(tc.input); got != tc.wantStrip {
+				t.Errorf("StripMarkup: got %q, want %q", got, tc.wantStrip)
+			}
+			if got := TextAfterToolCalls(tc.input); got != tc.wantAfter {
+				t.Errorf("TextAfterToolCalls: got %q, want %q", got, tc.wantAfter)
+			}
+		})
+	}
+}
+
+func TestStripMarkup_Mistral_DoesNotGlueAdjacentTokens(t *testing.T) {
+	in := `[TOOL_CALLS[TOOL_CALLS]f[ARGS]{"a":1}]g[ARGS]{"b":2}`
+	got := StripMarkup(in)
+	want := `[TOOL_CALLS]g[ARGS]{"b":2}`
+	if got != want {
+		t.Errorf("StripMarkup: got %q, want %q", got, want)
+	}
+}
+
+func TestParseMistralToolCalls_ManyUnclosedStrings(t *testing.T) {
+	in := strings.Repeat(`[TOOL_CALLS]f[ARGS]{"a":"x`, 2000) + `[TOOL_CALLS]g[ARGS]{"b":"ok"} Done.`
+	calls := ParseToolCalls(in)
+	if len(calls) != 2001 {
+		t.Fatalf("ParseToolCalls: got %d calls, want 2001", len(calls))
+	}
+	last := calls[len(calls)-1]
+	if last.Function.Name != "g" || last.Function.Arguments["b"] != "ok" {
+		t.Errorf("last call: got %+v, want g(b=ok)", last)
+	}
+	if got := StripMarkup(in); got != "Done." {
+		t.Errorf("StripMarkup: got %q, want %q", got, "Done.")
+	}
+	if got := TextAfterToolCalls(in); got != "Done." {
+		t.Errorf("TextAfterToolCalls: got %q, want %q", got, "Done.")
+	}
 }

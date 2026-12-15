@@ -58,19 +58,66 @@ func leadingJSONObjectOffset(s string) int {
 	return -1
 }
 
-// findNextGPTToolCallStartOutsideString locates the dot prefix of the next GPT
-// tool call in s outside JSON string literals, or -1 if none is found.
-func findNextGPTToolCallStartOutsideString(s string) int {
+func nextGPTMarkerAt(rest string, i, minDot int) int {
+	if rest[i] != '<' || !strings.HasPrefix(rest[i:], gptMessageMarker) {
+		return -1
+	}
+	afterMarker := i + len(gptMessageMarker)
+	if leadingJSONObjectOffset(rest[afterMarker:]) == -1 {
+		return -1
+	}
+	dotIdx, name := findGPTToolCallDot(rest[:i], minDot)
+	if dotIdx == -1 || name == "" {
+		return -1
+	}
+	return dotIdx
+}
+
+// scanGPTJSONArgs scans a GPT JSON argument object starting at '{'.
+// On unclosed strings or malformed JSON spanning another call, it falls back to the next call.
+func scanGPTJSONArgs(rest string) (end int, complete bool) {
+	depth := 0
 	inString := false
 	lastStringEnd := 0
-	for i := 0; i < len(s); i++ {
-		c := s[i]
+	firstDot := -1
+	for i := 0; i < len(rest); i++ {
+		c := rest[i]
 		if inString {
 			if c == '\\' {
 				i++
-			} else if c == '"' {
+				if i >= len(rest) {
+					break
+				}
+				continue
+			}
+			if c == '"' {
 				inString = false
 				lastStringEnd = i + 1
+				if firstDot != -1 {
+					j := i + 1
+					for j < len(rest) && isASCIIWhitespace(rest[j]) {
+						j++
+					}
+					if j < len(rest) {
+						switch rest[j] {
+						case ':', ',', '}', ']', '.':
+						default:
+							if nextQuote := strings.IndexByte(rest[j:], '"'); nextQuote != -1 {
+								if !strings.Contains(rest[j:j+nextQuote], gptMessageMarker) {
+									return firstDot, false
+								}
+							} else if !strings.Contains(rest[j:], gptMessageMarker) {
+								return firstDot, false
+							}
+						}
+					}
+				}
+				continue
+			}
+			if firstDot == -1 {
+				if dotIdx := nextGPTMarkerAt(rest, i, lastStringEnd); dotIdx != -1 {
+					firstDot = dotIdx
+				}
 			}
 			continue
 		}
@@ -78,19 +125,31 @@ func findNextGPTToolCallStartOutsideString(s string) int {
 			inString = true
 			continue
 		}
-		if !strings.HasPrefix(s[i:], gptMessageMarker) {
-			continue
+		if dotIdx := nextGPTMarkerAt(rest, i, lastStringEnd); dotIdx != -1 {
+			if firstDot == -1 || json.Valid([]byte(repairJSON(rest[:dotIdx]))) {
+				return dotIdx, false
+			}
+			return firstDot, false
 		}
-		afterMarker := i + len(gptMessageMarker)
-		if leadingJSONObjectOffset(s[afterMarker:]) == -1 {
-			continue
-		}
-		dotIdx, name := findGPTToolCallDot(s[:i], lastStringEnd)
-		if dotIdx != -1 && name != "" {
-			return dotIdx
+		switch c {
+		case '{':
+			depth++
+		case '}':
+			if depth > 0 {
+				depth--
+				if depth == 0 {
+					if firstDot == -1 || json.Valid([]byte(rest[:i+1])) {
+						return i + 1, true
+					}
+					return firstDot, false
+				}
+			}
 		}
 	}
-	return -1
+	if firstDot != -1 && (inString || !json.Valid([]byte(repairJSON(rest)))) {
+		return firstDot, false
+	}
+	return len(rest), false
 }
 
 // scanGPTSpan locates the next GPT tool call block in s and computes its span
@@ -118,30 +177,13 @@ func scanGPTSpan(s string) (gptSpan, bool) {
 		}
 
 		jsonStart := afterMarker + wsOff
-		endIdx := findJSONObjectEnd(s[jsonStart:])
-		if endIdx == -1 {
-			if relNext := findNextGPTToolCallStartOutsideString(s[jsonStart:]); relNext != -1 {
-				return gptSpan{
-					start:    dotIdx,
-					end:      jsonStart + relNext,
-					name:     name,
-					argsJSON: s[jsonStart : jsonStart+relNext],
-				}, true
-			}
-			return gptSpan{
-				start:    dotIdx,
-				end:      len(s),
-				name:     name,
-				argsJSON: s[jsonStart:],
-			}, true
-		}
-
+		endIdx, complete := scanGPTJSONArgs(s[jsonStart:])
 		return gptSpan{
 			start:    dotIdx,
 			end:      jsonStart + endIdx,
 			name:     name,
 			argsJSON: s[jsonStart : jsonStart+endIdx],
-			complete: true,
+			complete: complete,
 		}, true
 	}
 	return gptSpan{}, false
