@@ -29,6 +29,8 @@ type VideoInfo struct {
 //	bool no_soundtrack          (1 byte,  offset 24)
 //	<7 bytes implicit padding>
 //	const struct mtmd_helper_video_decoder * decoder (8 bytes, offset 32)
+//	bool no_pixel_aspect        (1 byte,  offset 40)
+//	<7 bytes implicit padding>
 type VideoInitParams struct {
 	// FPSTarget is the desired output fps. A value <= 0 uses the video's native fps.
 	FPSTarget float32
@@ -44,6 +46,8 @@ type VideoInitParams struct {
 	NoSoundtrack bool
 	// Decoder points to a C struct mtmd_helper_video_decoder. 0 means the built-in ffmpeg decoder.
 	Decoder uintptr
+	// NoPixelAspect sizes the frames from the stored size, without the pixel aspect ratio.
+	NoPixelAspect bool
 }
 
 var (
@@ -51,7 +55,7 @@ var (
 	ffiTypeVideoInfo = ffi.NewType(&ffi.TypeUint32, &ffi.TypeUint32, &ffi.TypeFloat, &ffi.TypeSint32)
 
 	// ffiTypeVideoInitParams mirrors struct mtmd_helper_video_init_params
-	ffiTypeVideoInitParams = ffi.NewType(&ffi.TypeFloat, &ffi.TypePointer, &ffi.TypeSint64, &ffi.TypeUint8, &ffi.TypePointer)
+	ffiTypeVideoInitParams = ffi.NewType(&ffi.TypeFloat, &ffi.TypePointer, &ffi.TypeSint64, &ffi.TypeUint8, &ffi.TypePointer, &ffi.TypeUint8)
 )
 
 var (

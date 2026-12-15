@@ -29,9 +29,12 @@ type BitmapWrapper struct {
 //
 //	struct mtmd_helper_init_opt {
 //	    struct mtmd_helper_video_init_params video_params;
+//	    bool audio_resample_sinc;
 //	};
 type InitOpt struct {
 	VideoParams VideoInitParams
+	// AudioResampleSinc resamples audio with a windowed sinc instead of linear interpolation.
+	AudioResampleSinc bool
 }
 
 var (
@@ -39,7 +42,7 @@ var (
 	ffiTypeBitmapWrapper = ffi.NewType(&ffi.TypePointer, &ffi.TypePointer)
 
 	// ffiTypeInitOpt mirrors struct mtmd_helper_init_opt
-	ffiTypeInitOpt = ffi.NewType(&ffiTypeVideoInitParams)
+	ffiTypeInitOpt = ffi.NewType(&ffiTypeVideoInitParams, &ffi.TypeUint8)
 )
 
 var (
