@@ -141,6 +141,7 @@ section at the end.
 | `llama_n_ctx` | yes | yes |
 | `llama_n_rs_seq` | yes | yes |
 | `llama_n_seq_max` | yes | yes |
+| `llama_n_spans_max` | yes | no |
 | `llama_n_threads_batch` | yes | yes |
 | `llama_n_threads` | yes | yes |
 | `llama_n_ubatch` | yes | yes |

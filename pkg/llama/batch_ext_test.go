@@ -53,6 +53,9 @@ func TestBatchExtInvalidHandles(t *testing.T) {
 	if _, err := GetEmbeddingsPoolSpan(0, 1, 1); err == nil {
 		t.Fatal("GetEmbeddingsPoolSpan accepted a zero context")
 	}
+	if _, err := NSpansMax(0); err == nil {
+		t.Fatal("NSpansMax accepted a zero context")
+	}
 	if _, err := BatchExtAddToken(0, 0, 1); err == nil {
 		t.Fatal("BatchExtAddToken accepted a zero batch")
 	}
@@ -245,5 +248,51 @@ func testDecisionSetters(t *testing.T, batch BatchExt, idx int32) {
 			t.Fatalf("negative attention scope returned %v, want ErrBatchExtRejected", err)
 		}
 		BatchExtSetAttnScope(batch, idx, 0)
+	}
+}
+
+func TestNSpansMaxMissingSymbol(t *testing.T) {
+	orig := hasNSpansMax
+	t.Cleanup(func() { hasNSpansMax = orig })
+
+	hasNSpansMax = false
+	if n, err := NSpansMax(Context(1)); n != 0 || !errors.Is(err, ErrNoNSpansMax) {
+		t.Fatalf("NSpansMax without symbol returned (%d, %v), want (0, ErrNoNSpansMax)", n, err)
+	}
+}
+
+// llama.cpp accepts 64 spans when the context pools, and 1024 for decision heads otherwise.
+func TestNSpansMax(t *testing.T) {
+	tests := []struct {
+		name       string
+		pooling    PoolingType
+		embeddings uint8
+		want       uint32
+	}{
+		{"pooling", PoolingTypeMean, 1, 64},
+		{"decision", PoolingTypeNone, 0, 1024},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			testModelFileName(t)
+			testSetup(t)
+			params := ContextDefaultParams()
+			params.NCtx = 64
+			params.PoolingType = tt.pooling
+			params.Embeddings = tt.embeddings
+			_, ctx := testBatchExtContext(t, params)
+
+			n, err := NSpansMax(ctx)
+			if errors.Is(err, ErrNoNSpansMax) {
+				t.Skip("library has no llama_n_spans_max")
+			}
+			if err != nil {
+				t.Fatalf("NSpansMax failed: %v", err)
+			}
+			if n != tt.want {
+				t.Fatalf("NSpansMax = %d, want %d", n, tt.want)
+			}
+		})
 	}
 }
