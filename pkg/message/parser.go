@@ -443,6 +443,115 @@ func parseInlineJSONToolCallObject(objStr string) (ToolCall, bool) {
 	}, true
 }
 
+func hasInlineToolCallCandidate(s string) bool {
+	return strings.Contains(s, `"name"`) &&
+		(strings.Contains(s, `"args"`) || strings.Contains(s, `"arguments"`)) &&
+		strings.IndexByte(s, '{') >= 0 &&
+		strings.IndexByte(s, '}') >= 0
+}
+
+func startsInlineToolCallObject(s string) bool {
+	rest := strings.TrimLeft(s[1:], " \t\r\n")
+	for _, key := range []string{`"name"`, `"arguments"`, `"args"`} {
+		if after, ok := strings.CutPrefix(rest, key); ok {
+			after = strings.TrimLeft(after, " \t\r\n")
+			return strings.HasPrefix(after, ":")
+		}
+	}
+	return false
+}
+
+// matchJSONObjectEnds matches '{' and '}' byte offsets in s in a single O(n) pass,
+// shifting recorded offsets by base. Returns nil if an unclosed JSON string remains
+// open at the end of s so callers do not rely on skewed brace matching.
+func matchJSONObjectEnds(s string, base int) map[int]int {
+	ends := make(map[int]int)
+	var stack []int
+	inString := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if inString {
+			if c == '\\' {
+				i++
+			} else if c == '"' {
+				inString = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			if len(stack) > 0 {
+				inString = true
+			}
+		case '{':
+			stack = append(stack, i)
+		case '}':
+			if n := len(stack); n > 0 {
+				open := stack[n-1]
+				stack = stack[:n-1]
+				ends[base+open] = base + i + 1
+			}
+		}
+	}
+	if inString {
+		return nil
+	}
+	return ends
+}
+
+// forEachInlineJSONToolCall invokes fn for every recognized bare JSON tool call
+// object in s without overlapping matches. It only starts scanning at '{' followed
+// by a "name", "arguments", or "args" key and caches a single O(n) brace map if an
+// unclosed candidate brace is encountered.
+func forEachInlineJSONToolCall(s string, fn func(start, end int, call ToolCall)) {
+	if !hasInlineToolCallCandidate(s) {
+		return
+	}
+	lastClose := strings.LastIndexByte(s, '}')
+	var braceEnds map[int]int
+	braceEndsBuilt := false
+
+	for i := 0; i < lastClose; {
+		rel := strings.IndexByte(s[i:lastClose], '{')
+		if rel == -1 {
+			break
+		}
+		bracePos := i + rel
+		if !startsInlineToolCallObject(s[bracePos:]) {
+			i = bracePos + 1
+			continue
+		}
+
+		var end int
+		if braceEndsBuilt {
+			absEnd, ok := braceEnds[bracePos]
+			if !ok {
+				i = bracePos + 1
+				continue
+			}
+			end = absEnd - bracePos
+		} else {
+			end = findJSONObjectEnd(s[bracePos:])
+			if end == -1 {
+				if matched := matchJSONObjectEnds(s[bracePos:], bracePos); matched != nil {
+					braceEnds = matched
+					braceEndsBuilt = true
+				}
+				i = bracePos + 1
+				continue
+			}
+		}
+
+		if call, ok := parseInlineJSONToolCallObject(s[bracePos : bracePos+end]); ok {
+			fn(bracePos, bracePos+end, call)
+			i = bracePos + end
+			continue
+		}
+		// Descend so tool calls nested inside non-tool JSON objects are still discovered.
+		i = bracePos + 1
+	}
+}
+
 // parseInlineJSONToolCalls scans s for bare JSON objects of the form
 // {"name":"funcname","args":{...}} or {"name":"funcname","arguments":{...}}
 // — as emitted by some Gemma 4 fine-tunes without any wrapper tags — and
@@ -450,29 +559,9 @@ func parseInlineJSONToolCallObject(objStr string) (ToolCall, bool) {
 // are ignored to avoid false positives on natural-language text.
 func parseInlineJSONToolCalls(s string) []ToolCall {
 	var calls []ToolCall
-	for i := 0; i < len(s); {
-		rel := strings.IndexByte(s[i:], '{')
-		if rel == -1 {
-			break
-		}
-		bracePos := i + rel
-		end := findJSONObjectEnd(s[bracePos:]) // returns one-past the closing `}`
-		if end == -1 {
-			i = bracePos + 1
-			continue
-		}
-		objStr := s[bracePos : bracePos+end]
-		if call, ok := parseInlineJSONToolCallObject(objStr); ok {
-			calls = append(calls, call)
-			i = bracePos + end
-			continue
-		}
-		if json.Valid([]byte(objStr)) {
-			i = bracePos + end
-			continue
-		}
-		i = bracePos + 1
-	}
+	forEachInlineJSONToolCall(s, func(_, _ int, call ToolCall) {
+		calls = append(calls, call)
+	})
 	return calls
 }
 
@@ -482,33 +571,15 @@ func parseInlineJSONToolCalls(s string) []ToolCall {
 // does not recognize as tool calls are left intact.
 func stripInlineJSONToolCallBlocks(s string) string {
 	var b strings.Builder
-	for i := 0; i < len(s); {
-		rel := strings.IndexByte(s[i:], '{')
-		if rel == -1 {
-			b.WriteString(s[i:])
-			break
-		}
-		bracePos := i + rel
-		end := findJSONObjectEnd(s[bracePos:]) // returns one-past the closing `}`
-		if end == -1 {
-			b.WriteString(s[i : bracePos+1])
-			i = bracePos + 1
-			continue
-		}
-		objStr := s[bracePos : bracePos+end]
-		if _, ok := parseInlineJSONToolCallObject(objStr); ok {
-			b.WriteString(s[i:bracePos])
-			i = bracePos + end
-			continue
-		}
-		if json.Valid([]byte(objStr)) {
-			b.WriteString(s[i : bracePos+end])
-			i = bracePos + end
-			continue
-		}
-		b.WriteString(s[i : bracePos+1])
-		i = bracePos + 1
+	pos := 0
+	forEachInlineJSONToolCall(s, func(start, end int, _ ToolCall) {
+		b.WriteString(s[pos:start])
+		pos = end
+	})
+	if pos == 0 {
+		return s
 	}
+	b.WriteString(s[pos:])
 	return b.String()
 }
 
