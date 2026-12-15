@@ -774,3 +774,229 @@ func TestParseToolCalls_UnclosedToolCallMultipleQwenFunctions(t *testing.T) {
 		t.Errorf("call[1]: got %+v, want b(y=2)", calls[1])
 	}
 }
+
+func TestParseToolCalls_StandardTagsInsideJSONStrings(t *testing.T) {
+	tests := []struct {
+		name     string
+		response string
+		wantName string
+		wantArgs map[string]string
+		wantText string
+	}{
+		{
+			name:     "embedded open and close tags with escapes",
+			response: `Before. <tool_call>{"name": "write_doc", "arguments": {"doc": "example <tool_call>{}</tool_call>", "quoted": "say \"</tool_call>\"", "path": "C:\\tmp\\", "ok": true}}</tool_call> After.`,
+			wantName: "write_doc",
+			wantArgs: map[string]string{
+				"doc":    "example <tool_call>{}</tool_call>",
+				"quoted": `say "</tool_call>"`,
+				"path":   `C:\tmp\`,
+				"ok":     "true",
+			},
+			wantText: "Before.  After.",
+		},
+		{
+			name:     "truncated json with embedded close tag",
+			response: `Before. <tool_call>{"name": "write_doc", "arguments": {"doc": "a </tool_call> b"}`,
+			wantName: "write_doc",
+			wantArgs: map[string]string{
+				"doc": "a </tool_call> b",
+			},
+			wantText: "Before.",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := ParseToolCalls(tt.response)
+			if len(calls) != 1 {
+				t.Fatalf("expected 1 call, got %d (%+v)", len(calls), calls)
+			}
+			if calls[0].Function.Name != tt.wantName {
+				t.Errorf("name: got %q, want %q", calls[0].Function.Name, tt.wantName)
+			}
+			for k, want := range tt.wantArgs {
+				if got := calls[0].Function.Arguments[k]; got != want {
+					t.Errorf("arg %q: got %q, want %q", k, got, want)
+				}
+			}
+			if got := StripMarkup(tt.response); got != tt.wantText {
+				t.Errorf("StripMarkup: got %q, want %q", got, tt.wantText)
+			}
+		})
+	}
+}
+
+func TestParseToolCalls_StandardMissingCloseBeforeNextOpen(t *testing.T) {
+	tests := []struct {
+		name     string
+		response string
+		wantText string
+	}{
+		{
+			name:     "json blocks missing first closing tag",
+			response: `<tool_call>{"name": "speak", "arguments": {"text": "hi"}}<tool_call>{"name": "move", "arguments": {"angle": 90}}</tool_call> Done.`,
+			wantText: "Done.",
+		},
+		{
+			name:     "truncated json block before second open tag",
+			response: `<tool_call>{"name": "speak", "arguments": {"text": "hi"}<tool_call>{"name": "move", "arguments": {"angle": 90}}</tool_call> Done.`,
+			wantText: "Done.",
+		},
+		{
+			name:     "json blocks with empty second args missing first close tag",
+			response: `<tool_call>{"name": "speak", "arguments": {"text": "hi"}}<tool_call>{ "name": "move", "arguments": {} }</tool_call> Done.`,
+			wantText: "Done.",
+		},
+		{
+			name:     "glm blocks missing first closing tag",
+			response: `<tool_call>speak<arg_key>text</arg_key><arg_value>hi</arg_value><tool_call>move<arg_key>angle</arg_key><arg_value>90</arg_value></tool_call> Done.`,
+			wantText: "Done.",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := ParseToolCalls(tt.response)
+			if len(calls) != 2 {
+				t.Fatalf("expected 2 calls, got %d (%+v)", len(calls), calls)
+			}
+			if calls[0].Function.Name != "speak" || calls[0].Function.Arguments["text"] != "hi" {
+				t.Errorf("call[0]: got %+v", calls[0])
+			}
+			if calls[1].Function.Name != "move" {
+				t.Errorf("call[1]: got %+v", calls[1])
+			}
+			if got := StripMarkup(tt.response); got != tt.wantText {
+				t.Errorf("StripMarkup: got %q, want %q", got, tt.wantText)
+			}
+		})
+	}
+}
+
+func TestParseToolCalls_StandardSelfClosingTag(t *testing.T) {
+	response := `<tool_call>{"name": "speak", "arguments": {"text": "hi"}}<tool_call> Hello!`
+	calls := ParseToolCalls(response)
+	if len(calls) != 1 || calls[0].Function.Name != "speak" || calls[0].Function.Arguments["text"] != "hi" {
+		t.Fatalf("got %+v, want speak(text=hi)", calls)
+	}
+	if got := StripMarkup(response); got != "Hello!" {
+		t.Errorf("StripMarkup: got %q, want %q", got, "Hello!")
+	}
+}
+
+func TestParseToolCalls_StandardUnclosedJSONStringFallsBack(t *testing.T) {
+	tests := []struct {
+		name      string
+		response  string
+		wantCalls []string
+		wantB     string
+		wantText  string
+	}{
+		{
+			name:      "unclosed string preserves later call and trailing text",
+			response:  `<tool_call>{"name":"f","arguments":{"a":"x}</tool_call><tool_call>{"name":"g","arguments":{"b":2}}</tool_call> after`,
+			wantCalls: []string{"g"},
+			wantB:     "2",
+			wantText:  "after",
+		},
+		{
+			name:      "unclosed string preserves trailing quote and comma",
+			response:  `<tool_call>{"name":"f","arguments":{"a":"x}</tool_call> a 12", wide`,
+			wantCalls: nil,
+			wantText:  `a 12", wide`,
+		},
+		{
+			name:      "unclosed string preserves trailing quote comma and brace",
+			response:  `<tool_call>{"name":"f","arguments":{"a":"x}</tool_call> a 12", wide }`,
+			wantCalls: nil,
+			wantText:  `a 12", wide }`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := ParseToolCalls(tt.response)
+			if len(calls) != len(tt.wantCalls) {
+				t.Fatalf("expected %d calls, got %d (%+v)", len(tt.wantCalls), len(calls), calls)
+			}
+			for i, wantName := range tt.wantCalls {
+				if calls[i].Function.Name != wantName {
+					t.Errorf("call[%d] name: got %q, want %q", i, calls[i].Function.Name, wantName)
+				}
+			}
+			if tt.wantB != "" && calls[len(calls)-1].Function.Arguments["b"] != tt.wantB {
+				t.Errorf("b: got %q, want %q", calls[len(calls)-1].Function.Arguments["b"], tt.wantB)
+			}
+			if got := StripMarkup(tt.response); got != tt.wantText {
+				t.Errorf("StripMarkup: got %q, want %q", got, tt.wantText)
+			}
+		})
+	}
+}
+
+func TestParseToolCalls_InlineJSON_SpacingAndKeyOrder(t *testing.T) {
+	tests := []struct {
+		name     string
+		response string
+		wantName string
+		wantCmd  string
+		wantText string
+	}{
+		{
+			name:     "spaces after brace and before colon",
+			response: `{ "name" : "tool_movement", "args" : {"command": "speak"} } Hello!`,
+			wantName: "tool_movement",
+			wantCmd:  "speak",
+			wantText: "Hello!",
+		},
+		{
+			name:     "arguments before name",
+			response: `{"arguments": {"command": "wait"}, "name": "tool_movement"} Done.`,
+			wantName: "tool_movement",
+			wantCmd:  "wait",
+			wantText: "Done.",
+		},
+		{
+			name:     "preceded by stray opening brace in prose",
+			response: `Note {draft} {"name": "tool_movement", "args": {"command": "look"}} OK.`,
+			wantName: "tool_movement",
+			wantCmd:  "look",
+			wantText: "Note {draft}  OK.",
+		},
+		{
+			name:     "preceded by unclosed brace in prose",
+			response: `Note {unclosed {"name": "tool_movement", "args": {"command": "look"}} OK.`,
+			wantName: "tool_movement",
+			wantCmd:  "look",
+			wantText: "Note {unclosed  OK.",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := ParseToolCalls(tt.response)
+			if len(calls) != 1 || calls[0].Function.Name != tt.wantName || calls[0].Function.Arguments["command"] != tt.wantCmd {
+				t.Fatalf("ParseToolCalls: got %+v, want %s(command=%s)", calls, tt.wantName, tt.wantCmd)
+			}
+			if got := StripMarkup(tt.response); got != tt.wantText {
+				t.Errorf("StripMarkup: got %q, want %q", got, tt.wantText)
+			}
+		})
+	}
+}
+
+func FuzzParseStandardAndInlineToolCalls(f *testing.F) {
+	f.Add(`<tool_call>{"name":"write_doc","arguments":{"doc":"<tool_call>{}</tool_call>"}}</tool_call> After.`)
+	f.Add(`<tool_call>{"name":"f","arguments":{"a":"x}</tool_call> a 12", wide`)
+	f.Add(`<tool_call>{"name":"a","arguments":{"x":1}}<tool_call>{"name":"b","arguments":{"y":2}}</tool_call>`)
+	f.Add(`{ "arguments": {"command": "speak"}, "name": "tool_movement" } Hello!`)
+	f.Fuzz(func(t *testing.T, s string) {
+		parseStandardToolCalls(s)
+		stripStandardToolCallBlocks(s)
+		parseInlineJSONToolCalls(s)
+		stripInlineJSONToolCallBlocks(s)
+		ParseToolCalls(s)
+		StripMarkup(s)
+	})
+}

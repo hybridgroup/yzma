@@ -174,22 +174,129 @@ func parseStandardToolCalls(response string) []ToolCall {
 			break
 		}
 		after := response[start+len("<tool_call>"):]
-		end := strings.Index(after, "</tool_call>")
-		if end == -1 {
-			// Handle an unclosed <tool_call> block — no </tool_call> found.
-			// Treat everything after the opening tag as the block content.
-			content := strings.TrimSpace(after)
-			calls = append(calls, parseStandardToolCallBlock(content)...)
-			break
-		}
-
+		end, next, closed := scanStandardToolCallBlock(after)
 		content := strings.TrimSpace(after[:end])
 		calls = append(calls, parseStandardToolCallBlock(content)...)
-
-		response = after[end+len("</tool_call>"):]
+		if !closed {
+			break
+		}
+		response = after[next:]
 	}
 
 	return calls
+}
+
+// scanStandardToolCallBlock locates the end of one <tool_call> block starting right after
+// <tool_call>. JSON payloads skip tags inside valid string literals and fall back to plain
+// tag boundaries if a JSON string is unclosed or invalid.
+func scanStandardToolCallBlock(s string) (end, next int, closed bool) {
+	jsonStart := 0
+	for jsonStart < len(s) && isASCIIWhitespace(s[jsonStart]) {
+		jsonStart++
+	}
+	if jsonStart < len(s) && s[jsonStart] == '{' {
+		depth := 0
+		inString := false
+		for i := jsonStart; i < len(s); i++ {
+			c := s[i]
+			if inString {
+				if c == '\\' {
+					i++
+				} else if c == '"' {
+					inString = false
+				}
+				continue
+			}
+			switch c {
+			case '"':
+				inString = true
+			case '{':
+				depth++
+			case '}':
+				depth--
+				if depth == 0 {
+					raw := strings.TrimSpace(s[jsonStart : i+1])
+					if !json.Valid([]byte(raw)) {
+						return fallbackStandardToolCallBoundary(s)
+					}
+					afterJSON := i + 1
+					closeRel := strings.Index(s[afterJSON:], "</tool_call>")
+					openRel := strings.Index(s[afterJSON:], "<tool_call>")
+					if closeRel >= 0 && (openRel < 0 || closeRel < openRel) {
+						endPos := afterJSON + closeRel
+						return endPos, endPos + len("</tool_call>"), true
+					}
+					if openRel >= 0 {
+						openPos := afterJSON + openRel
+						if startsStandardToolCallPayload(s[openPos+len("<tool_call>"):]) {
+							return openPos, openPos, true
+						}
+						return openPos, openPos + len("<tool_call>"), true
+					}
+					return len(s), len(s), false
+				}
+			case '<':
+				if strings.HasPrefix(s[i:], "</tool_call>") {
+					raw := strings.TrimSpace(s[jsonStart:i])
+					if json.Valid([]byte(repairJSON(raw))) {
+						return i, i + len("</tool_call>"), true
+					}
+					return fallbackStandardToolCallBoundary(s)
+				}
+				if strings.HasPrefix(s[i:], "<tool_call>") {
+					raw := strings.TrimSpace(s[jsonStart:i])
+					if json.Valid([]byte(repairJSON(raw))) {
+						if startsStandardToolCallPayload(s[i+len("<tool_call>"):]) {
+							return i, i, true
+						}
+						return i, i + len("<tool_call>"), true
+					}
+					return fallbackStandardToolCallBoundary(s)
+				}
+			}
+		}
+		if !inString && json.Valid([]byte(repairJSON(strings.TrimSpace(s[jsonStart:])))) {
+			return len(s), len(s), false
+		}
+		return fallbackStandardToolCallBoundary(s)
+	}
+	return fallbackStandardToolCallBoundary(s)
+}
+
+func fallbackStandardToolCallBoundary(s string) (end, next int, closed bool) {
+	closeIdx := strings.Index(s, "</tool_call>")
+	openIdx := strings.Index(s, "<tool_call>")
+	if closeIdx >= 0 && (openIdx < 0 || closeIdx < openIdx) {
+		return closeIdx, closeIdx + len("</tool_call>"), true
+	}
+	if openIdx >= 0 {
+		if startsStandardToolCallPayload(s[openIdx+len("<tool_call>"):]) {
+			return openIdx, openIdx, true
+		}
+		return openIdx, openIdx + len("<tool_call>"), true
+	}
+	return len(s), len(s), false
+}
+
+// startsStandardToolCallPayload reports whether text immediately after a second <tool_call>
+// tag looks like the start of another tool call block rather than a self-closing <tool_call>.
+func startsStandardToolCallPayload(s string) bool {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return false
+	}
+	if strings.HasPrefix(trimmed, "{") ||
+		strings.HasPrefix(trimmed, "<function=") ||
+		strings.HasPrefix(trimmed, `"function=`) ||
+		strings.HasPrefix(trimmed, "call:") {
+		return true
+	}
+	if keyIdx := strings.Index(trimmed, glmKeyOpen); keyIdx >= 0 {
+		if openIdx := strings.Index(trimmed, "<tool_call>"); openIdx < 0 || keyIdx < openIdx {
+			return true
+		}
+	}
+	return false
 }
 
 // parseStandardToolCallBlock parses one JSON tool call object, one or more
@@ -299,6 +406,43 @@ func unmarshalJSONArgs(raw json.RawMessage) map[string]string {
 	return args
 }
 
+func parseInlineJSONToolCallObject(objStr string) (ToolCall, bool) {
+	var parsed struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+		Args      json.RawMessage `json:"args"`
+	}
+	if err := json.Unmarshal([]byte(objStr), &parsed); err != nil || parsed.Name == "" {
+		return ToolCall{}, false
+	}
+	// Require a function-name-like value: no whitespace.
+	if strings.ContainsAny(parsed.Name, " \t\n\r") {
+		return ToolCall{}, false
+	}
+	// Require either "args" or "arguments" field.
+	argsJSON := parsed.Arguments
+	if len(argsJSON) == 0 {
+		argsJSON = parsed.Args
+	}
+	if len(argsJSON) == 0 {
+		return ToolCall{}, false
+	}
+
+	// Require a non-empty args map — an empty {} is not a valid tool call.
+	parsedArgs := unmarshalJSONArgs(argsJSON)
+	if len(parsedArgs) == 0 {
+		return ToolCall{}, false
+	}
+
+	return ToolCall{
+		Type: "function",
+		Function: ToolFunction{
+			Name:      parsed.Name,
+			Arguments: parsedArgs,
+		},
+	}, true
+}
+
 // parseInlineJSONToolCalls scans s for bare JSON objects of the form
 // {"name":"funcname","args":{...}} or {"name":"funcname","arguments":{...}}
 // — as emitted by some Gemma 4 fine-tunes without any wrapper tags — and
@@ -306,86 +450,64 @@ func unmarshalJSONArgs(raw json.RawMessage) map[string]string {
 // are ignored to avoid false positives on natural-language text.
 func parseInlineJSONToolCalls(s string) []ToolCall {
 	var calls []ToolCall
-	remaining := s
-	for {
-		idx := strings.Index(remaining, `{"name":`)
-		if idx == -1 {
+	for i := 0; i < len(s); {
+		rel := strings.IndexByte(s[i:], '{')
+		if rel == -1 {
 			break
 		}
-		sub := remaining[idx:]
-		end := findJSONObjectEnd(sub) // returns one-past the closing `}`
+		bracePos := i + rel
+		end := findJSONObjectEnd(s[bracePos:]) // returns one-past the closing `}`
 		if end == -1 {
-			break
-		}
-		objStr := sub[:end]
-		remaining = sub[end:]
-
-		var parsed struct {
-			Name      string          `json:"name"`
-			Arguments json.RawMessage `json:"arguments"`
-			Args      json.RawMessage `json:"args"`
-		}
-		if err := json.Unmarshal([]byte(objStr), &parsed); err != nil || parsed.Name == "" {
+			i = bracePos + 1
 			continue
 		}
-		// Require a function-name-like value: no whitespace.
-		if strings.ContainsAny(parsed.Name, " \t\n") {
+		objStr := s[bracePos : bracePos+end]
+		if call, ok := parseInlineJSONToolCallObject(objStr); ok {
+			calls = append(calls, call)
+			i = bracePos + end
 			continue
 		}
-		// Require either "args" or "arguments" field.
-		argsJSON := parsed.Arguments
-		if len(argsJSON) == 0 {
-			argsJSON = parsed.Args
-		}
-		if len(argsJSON) == 0 {
+		if json.Valid([]byte(objStr)) {
+			i = bracePos + end
 			continue
 		}
-
-		// Require a non-empty args map — an empty {} is not a valid tool call.
-		parsedArgs := unmarshalJSONArgs(argsJSON)
-		if len(parsedArgs) == 0 {
-			continue
-		}
-
-		calls = append(calls, ToolCall{
-			Type: "function",
-			Function: ToolFunction{
-				Name:      parsed.Name,
-				Arguments: parsedArgs,
-			},
-		})
+		i = bracePos + 1
 	}
 	return calls
 }
 
 // stripInlineJSONToolCallBlocks removes bare JSON tool call objects of the form
 // {"name":"funcname","args":{...}} or {"name":"funcname","arguments":{...}} from
-// s, preserving all other text content. JSON objects with a "name" field but
-// no "args"/"arguments" field (e.g. serialised data objects) are left intact.
+// s, preserving all other text content. JSON objects that parseInlineJSONToolCalls
+// does not recognize as tool calls are left intact.
 func stripInlineJSONToolCallBlocks(s string) string {
 	var b strings.Builder
-	remaining := s
-	for {
-		idx := strings.Index(remaining, `{"name":`)
-		if idx == -1 {
-			b.WriteString(remaining)
+	for i := 0; i < len(s); {
+		rel := strings.IndexByte(s[i:], '{')
+		if rel == -1 {
+			b.WriteString(s[i:])
 			break
 		}
-		sub := remaining[idx:]
-		end := findJSONObjectEnd(sub) // returns one-past the closing `}`
+		bracePos := i + rel
+		end := findJSONObjectEnd(s[bracePos:]) // returns one-past the closing `}`
 		if end == -1 {
-			b.WriteString(remaining)
-			break
+			b.WriteString(s[i : bracePos+1])
+			i = bracePos + 1
+			continue
 		}
-		objStr := sub[:end]
-		// Only strip if the object has "args" or "arguments" — it is a tool call.
-		if strings.Contains(objStr, `"args":`) || strings.Contains(objStr, `"arguments":`) {
-			b.WriteString(remaining[:idx])
-		} else {
-			// Not a tool call object — keep it.
-			b.WriteString(remaining[:idx+end])
+		objStr := s[bracePos : bracePos+end]
+		if _, ok := parseInlineJSONToolCallObject(objStr); ok {
+			b.WriteString(s[i:bracePos])
+			i = bracePos + end
+			continue
 		}
-		remaining = sub[end:]
+		if json.Valid([]byte(objStr)) {
+			b.WriteString(s[i : bracePos+end])
+			i = bracePos + end
+			continue
+		}
+		b.WriteString(s[i : bracePos+1])
+		i = bracePos + 1
 	}
 	return b.String()
 }
@@ -654,34 +776,24 @@ func StripMarkup(s string) string {
 }
 
 // stripStandardToolCallBlocks removes all <tool_call>…</tool_call> blocks,
-// handling the self-closing style where a second <tool_call> acts as the
-// closing tag.
+// handling self-closing <tool_call> tags as well as JSON payloads that contain
+// embedded tags inside string literals.
 func stripStandardToolCallBlocks(s string) string {
+	var b strings.Builder
 	for {
 		start := strings.Index(s, "<tool_call>")
 		if start < 0 {
-			break
+			b.WriteString(s)
+			return b.String()
 		}
+		b.WriteString(s[:start])
 		after := s[start+len("<tool_call>"):]
-		closeIdx := strings.Index(after, "</tool_call>")
-		selfCloseIdx := strings.Index(after, "<tool_call>")
-
-		var endInAfter, closeTagLen int
-		switch {
-		case closeIdx < 0 && selfCloseIdx < 0:
-			s = s[:start]
-			break
-		case closeIdx < 0 || (selfCloseIdx >= 0 && selfCloseIdx < closeIdx):
-			endInAfter, closeTagLen = selfCloseIdx, len("<tool_call>")
-		default:
-			endInAfter, closeTagLen = closeIdx, len("</tool_call>")
+		_, next, closed := scanStandardToolCallBlock(after)
+		if !closed {
+			return b.String()
 		}
-		if closeIdx < 0 && selfCloseIdx < 0 {
-			break
-		}
-		s = s[:start] + s[start+len("<tool_call>")+endInAfter+closeTagLen:]
+		s = after[next:]
 	}
-	return s
 }
 
 // stripThinkBlocks removes <think>…</think> reasoning/thinking blocks.

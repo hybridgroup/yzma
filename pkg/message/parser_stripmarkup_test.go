@@ -613,6 +613,34 @@ func TestStripMarkup_InlineJSON_PreservesNonToolCallJSON(t *testing.T) {
 	}
 }
 
+func TestStripMarkup_InlineJSON_PreservesRejectedNonToolObjects(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+	}{
+		{
+			name: "spaces in name not a tool call",
+			in:   `User {"name": "Alice Smith", "args": {"x": "y"}} logged in.`,
+		},
+		{
+			name: "nested args key inside non-tool object",
+			in:   `Record {"name": "Alice", "nested": {"args": {"x": 1}}} saved.`,
+		},
+		{
+			name: "empty args rejected by parser",
+			in:   `Payload {"name": "tool_movement", "args": {}} kept.`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := StripMarkup(tt.in); got != tt.in {
+				t.Errorf("StripMarkup: got %q, want %q", got, tt.in)
+			}
+		})
+	}
+}
+
 // ---- StripMarkup: orphan <turn> tag cleanup ----
 
 func TestStripMarkup_OrphanBareToolresultAndTurnTags(t *testing.T) {
