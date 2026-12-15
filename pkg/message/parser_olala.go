@@ -246,19 +246,21 @@ func scanOlalaArguments(s string, start int) (string, int) {
 	if jsonStart < len(s) && s[jsonStart] == '{' {
 		if endRel, complete, hitArgsClose, ok := scanOlalaJSONObject(s[jsonStart:]); ok {
 			raw := strings.TrimSpace(s[jsonStart : jsonStart+endRel])
-			afterObj := jsonStart + endRel
-			if complete {
-				closeRel := strings.Index(s[afterObj:], olalaArgsClose)
-				_, nextTok := nextOlalaCallToken(s[afterObj:])
-				if closeRel >= 0 && (nextTok < 0 || closeRel < nextTok) {
-					return raw, afterObj + closeRel + len(olalaArgsClose)
+			if json.Valid([]byte(repairJSON(raw))) {
+				afterObj := jsonStart + endRel
+				if complete {
+					closeRel := strings.Index(s[afterObj:], olalaArgsClose)
+					_, nextTok := nextOlalaCallToken(s[afterObj:])
+					if closeRel >= 0 && (nextTok < 0 || closeRel < nextTok) {
+						return raw, afterObj + closeRel + len(olalaArgsClose)
+					}
+					return raw, afterObj
+				}
+				if hitArgsClose {
+					return raw, afterObj + len(olalaArgsClose)
 				}
 				return raw, afterObj
 			}
-			if hitArgsClose {
-				return raw, afterObj + len(olalaArgsClose)
-			}
-			return raw, afterObj
 		}
 	}
 
@@ -275,7 +277,7 @@ func scanOlalaArguments(s string, start int) (string, int) {
 
 // scanOlalaJSONObject scans a JSON object starting at s[0] while skipping string contents.
 // Truncated objects stop at the first closing or next call tag outside a string.
-// ok is false if a JSON string is unclosed or malformed so callers can fall back to tag slicing.
+// ok is false if the scan finishes inside an unclosed string so callers can fall back to tag slicing.
 func scanOlalaJSONObject(s string) (end int, complete bool, hitArgsClose bool, ok bool) {
 	depth := 0
 	inString := false
@@ -285,9 +287,6 @@ func scanOlalaJSONObject(s string) (end int, complete bool, hitArgsClose bool, o
 			if c == '\\' {
 				i++
 			} else if c == '"' {
-				if !isValidAfterJSONString(s[i+1:]) {
-					return 0, false, false, false
-				}
 				inString = false
 			}
 			continue
@@ -315,24 +314,6 @@ func scanOlalaJSONObject(s string) (end int, complete bool, hitArgsClose bool, o
 		return 0, false, false, false
 	}
 	return len(s), false, false, true
-}
-
-func isValidAfterJSONString(s string) bool {
-	i := 0
-	for i < len(s) && isASCIIWhitespace(s[i]) {
-		i++
-	}
-	if i >= len(s) {
-		return true
-	}
-	switch s[i] {
-	case ':', ',', '}', ']':
-		return true
-	case '<':
-		return isOlalaArgBoundary(s[i:])
-	default:
-		return false
-	}
 }
 
 func isOlalaArgBoundary(s string) bool {

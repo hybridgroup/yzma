@@ -179,7 +179,7 @@ func TestParseOlalaToolCalls_TagsInsideJSONArguments(t *testing.T) {
 	wantQuoted := `say "</arguments></call></toolcalls>"`
 	response := `<|channel_end|><|channel_start|>tools<|content|><toolcalls>` +
 		`<call id="call_0"><name>write_doc</name>` +
-		`<arguments>{"example": "<call id=\"x\"><name>fake</name><arguments>{}</arguments></call>", "close": "</arguments></call></toolcalls>", "path": "C:\\tmp\\", "quoted": "say \"</arguments></call></toolcalls>\""}</arguments></call>` +
+		`<arguments>{"example": "<call id=\"x\"><name>fake</name><arguments>{}</arguments></call>", "close": "</arguments></call></toolcalls>", "path": "C:\\tmp\\", "quoted": "say \"</arguments></call></toolcalls>\"", "nums": [-1, 0, 3.14, 1e-5], "flags": [true, false, null], "nested": {"k": "v"}}</arguments></call>` +
 		`<call id="call_1"><name>ping</name><arguments>{"ok": true}</arguments></call>` +
 		`</toolcalls><|channel_end|>`
 
@@ -248,6 +248,36 @@ func TestParseOlalaToolCalls_UnclosedJSONStringFallsBack(t *testing.T) {
 			wantCalls: []string{"f", "g"},
 			wantB:     "2",
 			wantText:  `after 5" wide`,
+		},
+		{
+			name:      "unclosed string with trailing quote and comma",
+			response:  `<toolcalls><call><name>f</name><arguments>{"a":"x</arguments></call></toolcalls> a 12", wide`,
+			wantCalls: []string{"f"},
+			wantText:  `a 12", wide`,
+		},
+		{
+			name:      "unclosed string with trailing quote comma and brace",
+			response:  `<toolcalls><call><name>f</name><arguments>{"a":"x</arguments></call></toolcalls> a 12", wide }`,
+			wantCalls: []string{"f"},
+			wantText:  `a 12", wide }`,
+		},
+		{
+			name:      "unclosed string with trailing quote comma and quoted word",
+			response:  `<toolcalls><call><name>f</name><arguments>{"a":"x</arguments></call></toolcalls> a 12", "wide"`,
+			wantCalls: []string{"f"},
+			wantText:  `a 12", "wide"`,
+		},
+		{
+			name:      "unclosed string with trailing quote and colon",
+			response:  `<toolcalls><call><name>f</name><arguments>{"a":"x</arguments></call></toolcalls> a 12": wide`,
+			wantCalls: []string{"f"},
+			wantText:  `a 12": wide`,
+		},
+		{
+			name:      "unclosed string followed by empty object call and trailing quote comma",
+			response:  `<toolcalls><call><name>f</name><arguments>{"a":"x</arguments></call><call><name>g</name><arguments>{}</arguments></call></toolcalls> a 12", wide`,
+			wantCalls: []string{"f", "g"},
+			wantText:  `a 12", wide`,
 		},
 	}
 
@@ -385,6 +415,11 @@ func TestStripMarkup_Olala(t *testing.T) {
 			name: "bare toolcalls with unclosed json string preserves trailing text",
 			in:   `<toolcalls><call><name>f</name><arguments>{"a":"x</arguments></call><call><name>g</name><arguments>{"b":2}</arguments></call></toolcalls> after`,
 			want: "after",
+		},
+		{
+			name: "bare toolcalls with unclosed json string preserves trailing quote and comma",
+			in:   `<toolcalls><call><name>f</name><arguments>{"a":"x</arguments></call></toolcalls> a 12", wide`,
+			want: `a 12", wide`,
 		},
 	}
 	for _, tt := range tests {
