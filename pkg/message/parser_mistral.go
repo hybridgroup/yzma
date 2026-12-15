@@ -39,18 +39,45 @@ func indexNextMistralMarker(s string) int {
 	}
 }
 
-// indexNextMistralMarkerOutsideString returns the earliest byte offset of
-// [TOOL_CALLS] or [/TOOL_CALLS] in s that does not appear inside a JSON string
-// literal, or -1 if none is found. s must start at the opening '{' of a JSON object.
-func indexNextMistralMarkerOutsideString(s string) int {
+func isMistralMarkerAt(s string, i int) bool {
+	return s[i] == '[' && (strings.HasPrefix(s[i:], mistralToolCallsOpen) || strings.HasPrefix(s[i:], mistralToolCallsClose))
+}
+
+// scanMistralJSONArgs scans a Mistral JSON argument object starting at '{'.
+// On unclosed strings or malformed JSON spanning a marker, it falls back to the first marker.
+func scanMistralJSONArgs(rest string) (end int, complete bool) {
+	depth := 0
 	inString := false
-	for i := 0; i < len(s); i++ {
-		c := s[i]
+	firstMarker := -1
+	for i := 0; i < len(rest); i++ {
+		c := rest[i]
 		if inString {
 			if c == '\\' {
-				i++ // skip escaped character
-			} else if c == '"' {
+				i++
+				if i >= len(rest) {
+					break
+				}
+				continue
+			}
+			if c == '"' {
 				inString = false
+				if firstMarker != -1 {
+					j := i + 1
+					for j < len(rest) && isASCIIWhitespace(rest[j]) {
+						j++
+					}
+					if j < len(rest) && !isMistralMarkerAt(rest, j) {
+						switch rest[j] {
+						case ':', ',', '}', ']':
+						default:
+							return firstMarker, false
+						}
+					}
+				}
+				continue
+			}
+			if firstMarker == -1 && isMistralMarkerAt(rest, i) {
+				firstMarker = i
 			}
 			continue
 		}
@@ -58,11 +85,31 @@ func indexNextMistralMarkerOutsideString(s string) int {
 			inString = true
 			continue
 		}
-		if strings.HasPrefix(s[i:], mistralToolCallsOpen) || strings.HasPrefix(s[i:], mistralToolCallsClose) {
-			return i
+		if isMistralMarkerAt(rest, i) {
+			if firstMarker == -1 || json.Valid([]byte(repairJSON(rest[:i]))) {
+				return i, false
+			}
+			return firstMarker, false
+		}
+		switch c {
+		case '{':
+			depth++
+		case '}':
+			if depth > 0 {
+				depth--
+				if depth == 0 {
+					if firstMarker == -1 || json.Valid([]byte(rest[:i+1])) {
+						return i + 1, true
+					}
+					return firstMarker, false
+				}
+			}
 		}
 	}
-	return -1
+	if firstMarker != -1 && (inString || !json.Valid([]byte(repairJSON(rest)))) {
+		return firstMarker, false
+	}
+	return len(rest), false
 }
 
 // scanMistralSpan locates the next [TOOL_CALLS] block in s and computes its
@@ -135,37 +182,16 @@ func scanMistralSpan(s string) (mistralSpan, bool) {
 	}
 
 	jsonStart := argsPos + openBrace
-	endIdx := findJSONObjectEnd(s[jsonStart:])
-	if endIdx == -1 {
-		if relMarker := indexNextMistralMarkerOutsideString(s[jsonStart:]); relMarker != -1 {
-			end := jsonStart + relMarker
-			complete := false
-			if strings.HasPrefix(s[end:], mistralToolCallsClose) {
-				end += len(mistralToolCallsClose)
-				complete = true
-			}
-			return mistralSpan{
-				start:    start,
-				end:      end,
-				name:     name,
-				argsJSON: s[jsonStart : jsonStart+relMarker],
-				hasCall:  true,
-				complete: complete,
-			}, true
-		}
-		return mistralSpan{
-			start:    start,
-			end:      len(s),
-			name:     name,
-			argsJSON: s[jsonStart:],
-			hasCall:  true,
-		}, true
-	}
-
+	endIdx, complete := scanMistralJSONArgs(s[jsonStart:])
 	end := jsonStart + endIdx
-	tail := s[end:]
-	if trimmed := strings.TrimLeft(tail, " \t\r\n"); strings.HasPrefix(trimmed, mistralToolCallsClose) {
-		end += (len(tail) - len(trimmed)) + len(mistralToolCallsClose)
+	if complete {
+		tail := s[end:]
+		if trimmed := strings.TrimLeft(tail, " \t\r\n"); strings.HasPrefix(trimmed, mistralToolCallsClose) {
+			end += (len(tail) - len(trimmed)) + len(mistralToolCallsClose)
+		}
+	} else if strings.HasPrefix(s[end:], mistralToolCallsClose) {
+		end += len(mistralToolCallsClose)
+		complete = true
 	}
 
 	return mistralSpan{
@@ -174,7 +200,7 @@ func scanMistralSpan(s string) (mistralSpan, bool) {
 		name:     name,
 		argsJSON: s[jsonStart : jsonStart+endIdx],
 		hasCall:  true,
-		complete: true,
+		complete: complete,
 	}, true
 }
 
@@ -183,7 +209,7 @@ func scanMistralSpan(s string) (mistralSpan, bool) {
 func lastMistralToolCallEnd(s string) int {
 	lastEnd := -1
 	offset := 0
-	for {
+	for offset < len(s) {
 		sp, ok := scanMistralSpan(s[offset:])
 		if !ok {
 			break
@@ -199,14 +225,21 @@ func lastMistralToolCallEnd(s string) int {
 // stripMistralToolCallBlocks removes all [TOOL_CALLS]…[ARGS]{…} blocks (and
 // any trailing [/TOOL_CALLS] closing markers) from s.
 func stripMistralToolCallBlocks(s string) string {
-	for {
-		sp, ok := scanMistralSpan(s)
+	var b strings.Builder
+	offset := 0
+	for offset < len(s) {
+		sp, ok := scanMistralSpan(s[offset:])
 		if !ok {
+			if offset == 0 {
+				return s
+			}
+			b.WriteString(s[offset:])
 			break
 		}
-		s = s[:sp.start] + s[sp.end:]
+		b.WriteString(s[offset : offset+sp.start])
+		offset += sp.end
 	}
-	return s
+	return b.String()
 }
 
 // parseMistralToolCalls parses Mistral/Devstral style tool calls.
