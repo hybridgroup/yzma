@@ -524,6 +524,54 @@ func TestDefaultResolverOpenVINOUnsupported(t *testing.T) {
 	}
 }
 
+// llama.cpp stopped publishing a macOS x64 build at b13190. Apple Silicon is unchanged.
+func TestDefaultResolverDarwin(t *testing.T) {
+	tests := []struct {
+		name     string
+		arch     Arch
+		prcssr   Processor
+		version  string
+		upstream string
+		want     string
+	}{
+		{"x64 cpu b13171", AMD64, CPU, "b13171", "", "llama-b13171-bin-macos-x64.tar.gz"},
+		{"x64 cpu b13189", AMD64, CPU, "b13189", "", "llama-b13189-bin-macos-x64.tar.gz"},
+		{"x64 cpu b13190", AMD64, CPU, "b13190", "", ""},
+		{"x64 cpu b13331", AMD64, CPU, "b13331", "", ""},
+		{"x64 cpu tagged b13171", AMD64, CPU, "v0.3.0", "b13171", "llama-b13171-bin-macos-x64.tar.gz"},
+		{"x64 cpu tagged b13331", AMD64, CPU, "v0.3.0", "b13331", ""},
+		{"arm64 cpu b13171", ARM64, CPU, "b13171", "", "llama-b13171-bin-macos-arm64.tar.gz"},
+		{"arm64 cpu b13331", ARM64, CPU, "b13331", "", "llama-b13331-bin-macos-arm64.tar.gz"},
+		{"arm64 metal b13171", ARM64, Metal, "b13171", "", "llama-b13171-bin-macos-arm64.tar.gz"},
+		{"arm64 metal b13331", ARM64, Metal, "b13331", "", "llama-b13331-bin-macos-arm64.tar.gz"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			urls, err := DefaultResolver.Resolve(Target{
+				Arch: tt.arch, OS: Darwin, Processor: tt.prcssr, Version: tt.version, UpstreamVersion: tt.upstream,
+			})
+			if tt.want == "" {
+				if !errors.Is(err, ErrUnsupportedTarget) {
+					t.Fatalf("Resolve() = %v, %v, want ErrUnsupportedTarget", urls, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Resolve() failed: %v", err)
+			}
+			tag := tt.version
+			if tt.upstream != "" {
+				tag = tt.upstream
+			}
+			want := "https://github.com/ggml-org/llama.cpp/releases/download/" + tag + "/" + tt.want
+			if len(urls) != 1 || urls[0] != want {
+				t.Fatalf("Resolve() = %v, want [%s]", urls, want)
+			}
+		})
+	}
+}
+
 // llama.cpp changed the CUDA version of its Windows builds at builds b10977 and b12169. Both
 // the runtime archive and the llama.cpp build must follow the requested build.
 func TestDefaultResolverWindowsCUDANaming(t *testing.T) {
