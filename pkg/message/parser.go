@@ -542,12 +542,19 @@ func forEachInlineJSONToolCall(s string, fn func(start, end int, call ToolCall))
 			}
 		}
 
-		if call, ok := parseInlineJSONToolCallObject(s[bracePos : bracePos+end]); ok {
+		objStr := s[bracePos : bracePos+end]
+		if call, ok := parseInlineJSONToolCallObject(objStr); ok {
 			fn(bracePos, bracePos+end, call)
 			i = bracePos + end
 			continue
 		}
-		// Descend so tool calls nested inside non-tool JSON objects are still discovered.
+		if json.Valid([]byte(objStr)) {
+			// Skip valid non-tool JSON objects whole so embedded data isn't
+			// falsely extracted or stripped out of intact JSON.
+			i = bracePos + end
+			continue
+		}
+		// Only step forward one byte when the candidate does not parse as valid JSON.
 		i = bracePos + 1
 	}
 }
