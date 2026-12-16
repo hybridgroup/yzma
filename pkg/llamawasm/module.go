@@ -34,8 +34,8 @@ const (
 	//                    groups, SamplerApply, and a few accessors,
 	//                    16 pool spans and attention scopes, 17 chats
 	//                    with more than one message and the rest of the
-	//                    context and model parameters, Detokenize, and
-	//                    a few accessors
+	//                    context and model parameters, Detokenize, a
+	//                    few accessors, and the mtmd helpers
 )
 
 // Error codes that the shim returns. These match the values in
@@ -106,6 +106,10 @@ var (
 	// ErrNoNSpansMax means the module predates NSpansMax, which arrived in ABI
 	// version 17. The name matches llama.ErrNoNSpansMax.
 	ErrNoNSpansMax = errors.New("llamawasm: this llama.cpp module has no llama_n_spans_max, install a newer build")
+
+	// ErrNoMtmdHelpers means the module predates the mtmd helpers, such as
+	// MtmdHelperBitmapInitFromBuf, which arrived in ABI version 17.
+	ErrNoMtmdHelpers = errors.New("llamawasm: this llama.cpp module has no mtmd helpers, install a newer build")
 
 	// ErrNoPerf means the module predates the performance counters, which
 	// arrived in ABI version 9.

@@ -344,7 +344,7 @@ Note that these functions are considered by `llama.cpp` to be experimental, and 
 | `mtmd_bitmap_is_voice` | yes | no |
 | `mtmd_bitmap_set_id` | yes | yes |
 | `mtmd_bitmap_set_is_video` | yes | no |
-| `mtmd_bitmap_set_mergeable` | yes | no |
+| `mtmd_bitmap_set_mergeable` | yes | yes |
 | `mtmd_bitmap_set_transcript` | yes | no |
 | `mtmd_context_params_default` | yes | yes |
 | `mtmd_decode_use_mrope` | yes | yes |
@@ -371,7 +371,7 @@ Note that these functions are considered by `llama.cpp` to be experimental, and 
 | `mtmd_get_output_embd` | yes | yes |
 | `mtmd_get_video_config` | yes | no |
 | `mtmd_helper_audio_stream_get_logit_bias` | yes | no |
-| `mtmd_helper_bitmap_init_from_buf` | yes | no |
+| `mtmd_helper_bitmap_init_from_buf` | yes | partial |
 | `mtmd_helper_bitmap_init_from_file` | yes | no |
 | `mtmd_helper_decode_image_chunk` | yes | no |
 | `mtmd_helper_eval_chunk_single` | yes | no |
@@ -389,8 +389,8 @@ Note that these functions are considered by `llama.cpp` to be experimental, and 
 | `mtmd_helper_gen_audio_step_gen` | yes | no |
 | `mtmd_helper_gen_audio_step_prompt` | yes | no |
 | `mtmd_helper_get_media_meta` | yes | no |
-| `mtmd_helper_get_n_pos` | yes | no |
-| `mtmd_helper_get_n_tokens` | yes | no |
+| `mtmd_helper_get_n_pos` | yes | yes |
+| `mtmd_helper_get_n_tokens` | yes | yes |
 | `mtmd_helper_image_get_decoder_pos` | yes | no |
 | `mtmd_helper_resampler_free` | yes | no |
 | `mtmd_helper_resampler_init` | yes | no |
@@ -413,7 +413,7 @@ Note that these functions are considered by `llama.cpp` to be experimental, and 
 | `mtmd_input_chunk_get_id` | yes | yes |
 | `mtmd_input_chunk_get_n_pos` | yes | yes |
 | `mtmd_input_chunk_get_n_tokens` | yes | yes |
-| `mtmd_input_chunk_get_placeholder` | yes | no |
+| `mtmd_input_chunk_get_placeholder` | yes | yes |
 | `mtmd_input_chunk_get_tokens_image` | yes | yes |
 | `mtmd_input_chunk_get_tokens_text` | yes | yes |
 | `mtmd_input_chunk_get_type` | yes | yes |
@@ -423,7 +423,7 @@ Note that these functions are considered by `llama.cpp` to be experimental, and 
 | `mtmd_input_chunks_get` | yes | yes |
 | `mtmd_input_chunks_init` | yes | yes |
 | `mtmd_input_chunks_size` | yes | yes |
-| `mtmd_log_set` | yes | no |
+| `mtmd_log_set` | yes | partial |
 | `mtmd_support_audio` | yes | yes |
 | `mtmd_support_vision` | yes | yes |
 | `mtmd_tokenize` | yes | yes |
@@ -472,7 +472,7 @@ The WebAssembly column of each table above shows the state of the wrapper.
 | partial | The WebAssembly build has it with fewer options. See the notes. |
 | no | The shim does not export it. |
 
-241 functions reach WebAssembly, 235 complete and 6 partial, all of them among
+247 functions reach WebAssembly, 239 complete and 8 partial, all of them among
 the 338 that have a host wrapper. That is enough for text generation,
 embeddings, images, audio input, the parts of a multimodal prompt, chat
 templates, tool calling with a grammar, every host sampler, batches with more
@@ -486,6 +486,8 @@ performance counters, and a stop flag for a long prompt.
   builds the text with `llama_token_to_piece` and ignores `removeSpecial`.
 - `llama_log_set` cannot take a Go function as a callback. The shim holds the
   callback and the Go side only sets how much llama.cpp prints.
+- `mtmd_log_set` sets how much mtmd prints, the same as `llama_log_set`.
+- `mtmd_helper_bitmap_init_from_buf` takes no options and refuses video.
 - `llama_sampler_init_logit_bias` takes two slices, the tokens and the biases,
   instead of a pointer to an array of `LogitBias`. A struct cannot cross the
   module boundary.

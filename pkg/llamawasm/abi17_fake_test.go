@@ -79,6 +79,16 @@ globalThis.__yzmaABI17 = (function () {
 		_yzma_supports_mlock: () => 0,
 		_yzma_supports_rpc: () => 0,
 		_yzma_flash_attn_type_name: (type, buf, cap) => put(["auto", "disabled", "enabled"][type + 1], buf, cap),
+		_yzma_mtmd_helper_bitmap_init_from_buf: (mctx, buf, len, placeholder) => {
+			const magic = Array.from(heap.subarray(buf, buf + 3));
+			last = { mctx, magic, len, placeholder };
+			return magic[0] === 0xff ? 4 : -4;
+		},
+		_yzma_mtmd_bitmap_set_mergeable: (bitmap, on) => { last = { bitmap, on }; return 0; },
+		_yzma_mtmd_input_chunk_get_placeholder: (chunk) => chunk + 100,
+		_yzma_mtmd_helper_get_n_tokens: () => 300,
+		_yzma_mtmd_helper_get_n_pos: () => 40,
+		_yzma_mtmd_log_set_verbosity: (level) => { last = { level }; },
 		_yzma_detokenize: (vocab, tokens, n, buf, cap, remove, unparse) => {
 			const words = ["<s>", "hello", " wonderful world"];
 			let s = "";
@@ -174,6 +184,10 @@ func TestABI17CallsOnOlderModule(t *testing.T) {
 		t.Errorf("ModelDFlashVariant gave %d, want DFlashVariantNone", v)
 	}
 
+	if _, err := MtmdHelperBitmapInitFromBuf(MtmdContext(1), []byte{1}, false); !errors.Is(err, ErrNoMtmdHelpers) {
+		t.Errorf("MtmdHelperBitmapInitFromBuf gave %v, want ErrNoMtmdHelpers", err)
+	}
+
 	mp := ModelDefaultParams()
 	mp.VocabOnly = 1
 	if _, err := ModelLoadFromFile("m.gguf", mp); !errors.Is(err, ErrNoContextParams) {
@@ -264,5 +278,39 @@ func TestDetokenize(t *testing.T) {
 	}
 	if got := Detokenize(Vocab(1), tokens, true, true); got != strings.TrimPrefix(want, "<s>") {
 		t.Errorf("Detokenize with removeSpecial gave %q", got)
+	}
+}
+
+func TestMtmdHelpers(t *testing.T) {
+	helper := fakeABI17(t)
+
+	bitmap, err := MtmdHelperBitmapInitFromBuf(MtmdContext(3), []byte{0xff, 0xd8, 0xff, 0xe0}, true)
+	if err != nil || bitmap != 4 {
+		t.Fatalf("MtmdHelperBitmapInitFromBuf gave %d, %v", bitmap, err)
+	}
+	if got, want := helper.Call("last").String(), `{"mctx":3,"magic":[255,216,255],"len":4,"placeholder":1}`; got != want {
+		t.Errorf("the shim got %s, want %s", got, want)
+	}
+	if _, err := MtmdHelperBitmapInitFromBuf(MtmdContext(3), []byte("not an image"), false); err == nil {
+		t.Error("bytes that do not decode gave no error")
+	}
+
+	MtmdBitmapSetMergeable(bitmap, true)
+	if got, want := helper.Call("last").String(), `{"bitmap":4,"on":1}`; got != want {
+		t.Errorf("the shim got %s, want %s", got, want)
+	}
+	if got := MtmdInputChunkGetPlaceholder(MtmdInputChunk(2)); got != 102 {
+		t.Errorf("MtmdInputChunkGetPlaceholder gave %d, want 102", got)
+	}
+	if got := MtmdHelperGetNTokens(MtmdInputChunks(1)); got != 300 {
+		t.Errorf("MtmdHelperGetNTokens gave %d, want 300", got)
+	}
+	if got := MtmdHelperGetNPos(MtmdInputChunks(1)); got != 40 {
+		t.Errorf("MtmdHelperGetNPos gave %d, want 40", got)
+	}
+
+	MtmdLogSet(LogSilent())
+	if got, want := helper.Call("last").String(), `{"level":99}`; got != want {
+		t.Errorf("the shim got %s, want %s", got, want)
 	}
 }
