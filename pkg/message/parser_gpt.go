@@ -73,6 +73,20 @@ func nextGPTMarkerAt(rest string, i, minDot int) int {
 	return dotIdx
 }
 
+// isGPTToolCallStartAt reports whether rest[j:] begins directly with a GPT
+// tool call (".FUNC_NAME ...<|message|>{...}"), mirroring isMistralMarkerAt so
+// truncated valid JSON ending with a string before the next call is preserved.
+func isGPTToolCallStartAt(rest string, j int) bool {
+	if j >= len(rest) || rest[j] != '.' {
+		return false
+	}
+	rel := strings.Index(rest[j:], gptMessageMarker)
+	if rel <= 1 {
+		return false
+	}
+	return nextGPTMarkerAt(rest, j+rel, j) == j
+}
+
 // scanGPTJSONArgs scans a GPT JSON argument object starting at '{'.
 // On unclosed strings or malformed JSON spanning another call, it falls back to the next call.
 func scanGPTJSONArgs(rest string) (end int, complete bool) {
@@ -98,17 +112,11 @@ func scanGPTJSONArgs(rest string) (end int, complete bool) {
 					for j < len(rest) && isASCIIWhitespace(rest[j]) {
 						j++
 					}
-					if j < len(rest) {
+					if j < len(rest) && !isGPTToolCallStartAt(rest, j) {
 						switch rest[j] {
-						case ':', ',', '}', ']', '.':
+						case ':', ',', '}', ']':
 						default:
-							if nextQuote := strings.IndexByte(rest[j:], '"'); nextQuote != -1 {
-								if !strings.Contains(rest[j:j+nextQuote], gptMessageMarker) {
-									return firstDot, false
-								}
-							} else if !strings.Contains(rest[j:], gptMessageMarker) {
-								return firstDot, false
-							}
+							return firstDot, false
 						}
 					}
 				}

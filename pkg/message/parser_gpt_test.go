@@ -458,6 +458,26 @@ func TestParseGPTToolCalls_UnclosedJSONStringFallsBack(t *testing.T) {
 			wantStrip: "Done.",
 			wantAfter: "Done.",
 		},
+		{
+			name:  "valid_truncated_json_with_embedded_marker_before_harmony_constrain_call",
+			input: `.echo <|message|>{"text":"has .x <|message|>{\"k\":1}" .g <|constrain|>json<|message|>{"b":2} Done.`,
+			wantCalls: []ToolCall{
+				{Type: "function", Function: ToolFunction{Name: "echo", Arguments: map[string]string{"text": `has .x <|message|>{"k":1}`}}},
+				{Type: "function", Function: ToolFunction{Name: "g", Arguments: map[string]string{"b": "2"}}},
+			},
+			wantStrip: "Done.",
+			wantAfter: "Done.",
+		},
+		{
+			name:  "unclosed_string_with_stray_period_after_quote_falls_back",
+			input: `.f <|message|>{"a":"x .g <|message|>{"b":"1"} ". Done.`,
+			wantCalls: []ToolCall{
+				{Type: "function", Function: ToolFunction{Name: "f", Arguments: map[string]string{}}},
+				{Type: "function", Function: ToolFunction{Name: "g", Arguments: map[string]string{"b": "1"}}},
+			},
+			wantStrip: `". Done.`,
+			wantAfter: `". Done.`,
+		},
 	}
 
 	for _, tc := range tests {
