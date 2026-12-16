@@ -151,7 +151,8 @@ func MtmdMarker(mctx MtmdContext) string {
 //
 // The pixels must be RGB, three bytes per pixel, with no padding between rows.
 // So the length of rgb must be width*height*3. A page reads the image RGBA
-// from a canvas and drops every fourth byte.
+// from a canvas and drops every fourth byte. With ABI version 17,
+// [MtmdHelperBitmapInitFromBuf] takes the bytes of the file instead.
 func MtmdBitmapInit(width, height int32, rgb []byte) (MtmdBitmap, error) {
 	if !Loaded() {
 		return 0, ErrNotLoaded
