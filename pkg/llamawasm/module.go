@@ -33,7 +33,8 @@ const (
 	//                    14 embeddings in an extended batch, 15 decision
 	//                    groups, SamplerApply, and a few accessors,
 	//                    16 pool spans and attention scopes, 17 chats
-	//                    with more than one message
+	//                    with more than one message and the rest of the
+	//                    context and model parameters
 )
 
 // Error codes that the shim returns. These match the values in
@@ -92,6 +93,10 @@ var (
 	// ErrNoChat means the module predates the calls for a chat with more than
 	// one message, which arrived in ABI version 17.
 	ErrNoChat = errors.New("llamawasm: this llama.cpp module cannot format a chat with more than one message, install a newer build")
+
+	// ErrNoContextParams means the module predates the context and model
+	// parameters past the first few, which arrived in ABI version 17.
+	ErrNoContextParams = errors.New("llamawasm: this llama.cpp module cannot apply these context or model parameters, install a newer build")
 
 	// ErrNoPerf means the module predates the performance counters, which
 	// arrived in ABI version 9.
@@ -642,6 +647,20 @@ func allocTokens(tokens []Token) (int, func(), error) {
 		return 0, func() {}, err
 	}
 	writeTokens(ptr, tokens)
+	return ptr, func() { free(ptr) }, nil
+}
+
+// allocInt32s copies the values into the module. An empty list returns 0.
+func allocInt32s(values []int32) (int, func(), error) {
+	if len(values) == 0 {
+		return 0, func() {}, nil
+	}
+
+	ptr, err := malloc(len(values) * 4)
+	if err != nil {
+		return 0, func() {}, err
+	}
+	writeInt32s(ptr, values)
 	return ptr, func() { free(ptr) }, nil
 }
 

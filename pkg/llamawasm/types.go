@@ -179,10 +179,34 @@ const (
 	PoolingTypeRank        PoolingType = 4
 )
 
+// FlashAttentionType says when a context uses flash attention.
+type FlashAttentionType int32
+
+const (
+	FlashAttentionTypeAuto     FlashAttentionType = -1
+	FlashAttentionTypeDisabled FlashAttentionType = 0
+	FlashAttentionTypeEnabled  FlashAttentionType = 1
+)
+
+// GGMLType is a ggml tensor type. These are the ones that a KV cache uses.
+type GGMLType int32
+
+const (
+	GGMLTypeF32    GGMLType = 0
+	GGMLTypeF16    GGMLType = 1
+	GGMLTypeQ4_0   GGMLType = 2
+	GGMLTypeQ4_1   GGMLType = 3
+	GGMLTypeQ5_0   GGMLType = 6
+	GGMLTypeQ5_1   GGMLType = 7
+	GGMLTypeQ8_0   GGMLType = 8
+	GGMLTypeIQ4_NL GGMLType = 20
+	GGMLTypeBF16   GGMLType = 30
+)
+
 // ModelParams holds the settings the shim can apply when it loads a model.
 //
 // The struct is much smaller than llama.ModelParams, because a WebAssembly
-// build has no device list.
+// build has no device list and no mmap.
 type ModelParams struct {
 	// NGpuLayers is the number of layers to put on the GPU. A value larger than
 	// the model layer count puts them all there.
@@ -190,6 +214,9 @@ type ModelParams struct {
 	// A CPU build ignores this value. Check [GPUDevice] first, because it is
 	// empty when llama.cpp has no GPU.
 	NGpuLayers int32
+
+	VocabOnly    uint8 // 1 to load only the vocabulary, ABI 17 and later
+	CheckTensors uint8 // 1 to check the data of each tensor, ABI 17 and later
 }
 
 // ModelDefaultParams returns the default model parameters.
@@ -200,6 +227,9 @@ func ModelDefaultParams() ModelParams {
 }
 
 // ContextParams holds the settings the shim can apply when it creates a context.
+//
+// The fields from NThreadsBatch on need ABI version 17. Get them from
+// [ContextDefaultParams], because a zero value is not the llama.cpp default.
 type ContextParams struct {
 	NCtx        uint32      // size of the text context, 0 = from the model
 	NBatch      uint32      // largest logical batch, 0 = from llama.cpp
@@ -211,24 +241,61 @@ type ContextParams struct {
 	NoPerf      uint8       // 1 to skip timing each batch
 	KVUnified   uint8       // 1 for sequences to share one cache, ABI 10 and later
 	NOutputsMax uint32      // largest number of outputs of a batch, 0 = NBatch, ABI 10 and later
+
+	NThreadsBatch      int32              // threads for a batch, 0 = NThreads
+	FlashAttentionType FlashAttentionType // when to use flash attention
+	TypeK              GGMLType           // type of the K cache
+	TypeV              GGMLType           // type of the V cache
+	Offload_kqv        uint8              // 1 to put the KV cache and its ops on the GPU
+	OpOffload          uint8              // 1 to run host tensor ops on the GPU
+	SwaFull            uint8              // 1 for a full size SWA cache
 }
+
+// The llama.cpp defaults of the fields that arrived in ABI version 17. A
+// module before ABI version 17 always uses these.
+const (
+	defaultFlashAttentionType = FlashAttentionTypeAuto
+	defaultTypeKV             = GGMLTypeF16
+	defaultOffloadKQV         = 1
+	defaultOpOffload          = 1
+	defaultSwaFull            = 1
+)
 
 // ContextDefaultParams returns the default context parameters.
 //
 // NThreads comes from [Threads], which is the number the module can use. A
 // value of 0 gives the llama.cpp default of four threads, which is slow on a
 // machine with more cores.
+//
+// The fields from NThreadsBatch on come from llama.cpp when the module has
+// ABI version 17.
 func ContextDefaultParams() ContextParams {
-	return ContextParams{
-		NCtx:        0,
-		NBatch:      0,
-		NUbatch:     0,
-		NSeqMax:     0,
-		NThreads:    Threads(),
-		PoolingType: PoolingTypeUnspecified,
-		Embeddings:  0,
-		NoPerf:      1,
+	p := ContextParams{
+		NCtx:               0,
+		NBatch:             0,
+		NUbatch:            0,
+		NSeqMax:            0,
+		NThreads:           Threads(),
+		PoolingType:        PoolingTypeUnspecified,
+		Embeddings:         0,
+		NoPerf:             1,
+		FlashAttentionType: defaultFlashAttentionType,
+		TypeK:              defaultTypeKV,
+		TypeV:              defaultTypeKV,
+		Offload_kqv:        defaultOffloadKQV,
+		OpOffload:          defaultOpOffload,
+		SwaFull:            defaultSwaFull,
 	}
+
+	if v, ok := readContextDefaults(); ok {
+		p.FlashAttentionType = FlashAttentionType(v[cpFlashAttnType])
+		p.TypeK = GGMLType(v[cpTypeK])
+		p.TypeV = GGMLType(v[cpTypeV])
+		p.Offload_kqv = uint8(v[cpOffloadKQV])
+		p.OpOffload = uint8(v[cpOpOffload])
+		p.SwaFull = uint8(v[cpSwaFull])
+	}
+	return p
 }
 
 // SamplerChainParams holds the parameters of a sampler chain.

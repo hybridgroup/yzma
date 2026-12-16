@@ -28,6 +28,9 @@ globalThis.__yzmaABI17 = (function () {
 		for (let i = 0; i < n; i++) { const s = str(p); out.push(s); p += enc.encode(s).length + 1; }
 		return out;
 	}
+	function ints(p, n) {
+		return Array.from(new Int32Array(heap.buffer, p, n));
+	}
 	function put(s, p, cap) {
 		const b = enc.encode(s);
 		if (b.length > cap) return -5;
@@ -49,6 +52,19 @@ globalThis.__yzmaABI17 = (function () {
 			return put(s, buf, cap);
 		},
 		_yzma_chat_builtin_templates: (buf, cap) => put("chatml\0llama3\0", buf, cap),
+		_yzma_context_default_params: (out, n) => {
+			const d = [512, 2048, 512, 1, 0, 4, 4, -1, -1, 1, 1, 0, 1, 1, 1, 0, 0];
+			new Int32Array(heap.buffer, out, n).set(d.slice(0, n));
+			return d.length;
+		},
+		_yzma_context_new_params: (model, values, n) => {
+			last = { model, values: ints(values, n) };
+			return 3;
+		},
+		_yzma_model_load_params: (path, values, n) => {
+			last = { path: str(path), values: ints(values, n) };
+			return 5;
+		},
 	};
 
 	return {
@@ -118,5 +134,59 @@ func TestABI17CallsOnOlderModule(t *testing.T) {
 	}
 	if got := ChatBuiltinTemplates(); got != nil {
 		t.Errorf("ChatBuiltinTemplates gave %q, want nil", got)
+	}
+
+	p := ContextDefaultParams()
+	p.TypeK = GGMLTypeQ8_0
+	if _, err := InitFromModel(Model(1), p); !errors.Is(err, ErrNoContextParams) {
+		t.Errorf("InitFromModel with a q8_0 cache gave %v, want ErrNoContextParams", err)
+	}
+	mp := ModelDefaultParams()
+	mp.VocabOnly = 1
+	if _, err := ModelLoadFromFile("m.gguf", mp); !errors.Is(err, ErrNoContextParams) {
+		t.Errorf("ModelLoadFromFile with VocabOnly gave %v, want ErrNoContextParams", err)
+	}
+}
+
+func TestContextParams(t *testing.T) {
+	helper := fakeABI17(t)
+
+	p := ContextDefaultParams()
+	if p.FlashAttentionType != FlashAttentionTypeAuto || p.TypeK != GGMLTypeF16 || p.TypeV != GGMLTypeF16 ||
+		p.Offload_kqv != 1 || p.OpOffload != 1 || p.SwaFull != 0 {
+		t.Errorf("ContextDefaultParams gave %+v, want the defaults of the module", p)
+	}
+
+	p.NCtx = 4096
+	p.NThreads = 8
+	p.NThreadsBatch = 2
+	p.TypeK = GGMLTypeQ8_0
+	p.TypeV = GGMLTypeQ8_0
+	p.FlashAttentionType = FlashAttentionTypeEnabled
+	p.Embeddings = 1
+	p.KVUnified = 1
+	ctx, err := InitFromModel(Model(2), p)
+	if err != nil || ctx != 3 {
+		t.Fatalf("InitFromModel gave %d, %v", ctx, err)
+	}
+	want := `{"model":2,"values":[4096,0,0,0,0,8,2,-1,1,8,8,1,1,1,1,0,1]}`
+	if got := helper.Call("last").String(); got != want {
+		t.Errorf("the shim got\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestModelParams(t *testing.T) {
+	helper := fakeABI17(t)
+
+	p := ModelDefaultParams()
+	p.NGpuLayers = 99
+	p.VocabOnly = 1
+	model, err := ModelLoadFromFile("m.gguf", p)
+	if err != nil || model != 5 {
+		t.Fatalf("ModelLoadFromFile gave %d, %v", model, err)
+	}
+	want := `{"path":"m.gguf","values":[99,1,0]}`
+	if got := helper.Call("last").String(); got != want {
+		t.Errorf("the shim got\n%s\nwant\n%s", got, want)
 	}
 }

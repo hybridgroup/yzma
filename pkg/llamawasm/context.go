@@ -2,10 +2,19 @@
 
 package llamawasm
 
+import "encoding/binary"
+
 // InitFromModel creates an inference context for a model.
 func InitFromModel(model Model, params ContextParams) (Context, error) {
 	if !Loaded() {
 		return 0, ErrNotLoaded
+	}
+
+	if has("_yzma_context_new_params") {
+		return initFromParams(model, params)
+	}
+	if !legacyContextParams(params) {
+		return 0, ErrNoContextParams
 	}
 
 	// A module before ABI version 6 creates a single sequence context.
@@ -45,6 +54,93 @@ func InitFromModel(model Model, params ContextParams) (Context, error) {
 		return 0, err
 	}
 	return Context(handle), nil
+}
+
+// The fields of yzma_context_new_params, in the order of the shim.
+const (
+	cpNCtx = iota
+	cpNBatch
+	cpNUbatch
+	cpNSeqMax
+	cpNOutputsMax
+	cpNThreads
+	cpNThreadsBatch
+	cpPoolingType
+	cpFlashAttnType
+	cpTypeK
+	cpTypeV
+	cpEmbeddings
+	cpOffloadKQV
+	cpNoPerf
+	cpOpOffload
+	cpSwaFull
+	cpKVUnified
+	cpCount
+)
+
+func initFromParams(model Model, params ContextParams) (Context, error) {
+	v := make([]int32, cpCount)
+	v[cpNCtx] = int32(params.NCtx)
+	v[cpNBatch] = int32(params.NBatch)
+	v[cpNUbatch] = int32(params.NUbatch)
+	v[cpNSeqMax] = int32(params.NSeqMax)
+	v[cpNOutputsMax] = int32(params.NOutputsMax)
+	v[cpNThreads] = params.NThreads
+	v[cpNThreadsBatch] = params.NThreadsBatch
+	v[cpPoolingType] = int32(params.PoolingType)
+	v[cpFlashAttnType] = int32(params.FlashAttentionType)
+	v[cpTypeK] = int32(params.TypeK)
+	v[cpTypeV] = int32(params.TypeV)
+	v[cpEmbeddings] = int32(params.Embeddings)
+	v[cpOffloadKQV] = int32(params.Offload_kqv)
+	v[cpNoPerf] = int32(params.NoPerf)
+	v[cpOpOffload] = int32(params.OpOffload)
+	v[cpSwaFull] = int32(params.SwaFull)
+	v[cpKVUnified] = int32(params.KVUnified)
+
+	ptr, freeValues, err := allocInt32s(v)
+	if err != nil {
+		return 0, err
+	}
+	defer freeValues()
+
+	handle, err := callErr("_yzma_context_new_params", int(model), ptr, cpCount)
+	if err != nil {
+		return 0, err
+	}
+	return Context(handle), nil
+}
+
+// legacyContextParams reports whether a module before ABI version 17 can make
+// the context, because each field from ABI version 17 has its default.
+func legacyContextParams(p ContextParams) bool {
+	return (p.NThreadsBatch == 0 || p.NThreadsBatch == p.NThreads) &&
+		p.FlashAttentionType == defaultFlashAttentionType &&
+		p.TypeK == defaultTypeKV && p.TypeV == defaultTypeKV &&
+		p.Offload_kqv == defaultOffloadKQV && p.OpOffload == defaultOpOffload &&
+		p.SwaFull == defaultSwaFull
+}
+
+// readContextDefaults reads the default context parameters of llama.cpp. A
+// module before ABI version 17 has no such call.
+func readContextDefaults() ([]int32, bool) {
+	if !has("_yzma_context_default_params") {
+		return nil, false
+	}
+	ptr, err := outScratch.reserve(cpCount * 4)
+	if err != nil {
+		return nil, false
+	}
+	if n := call("_yzma_context_default_params", ptr, cpCount); n < cpCount {
+		return nil, false
+	}
+
+	b := readBytes(ptr, cpCount*4)
+	v := make([]int32, cpCount)
+	for i := range v {
+		v[i] = int32(binary.LittleEndian.Uint32(b[i*4:]))
+	}
+	return v, true
 }
 
 // Free frees a context.
