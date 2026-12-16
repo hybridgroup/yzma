@@ -23,6 +23,24 @@ func ModelLoadFromFile(pathModel string, params ModelParams) (Model, error) {
 	}
 	writeString(ptr, pathModel)
 
+	if has("_yzma_model_load_params") {
+		values := []int32{params.NGpuLayers, int32(params.VocabOnly), int32(params.CheckTensors)}
+		vPtr, freeValues, err := allocInt32s(values)
+		if err != nil {
+			return 0, err
+		}
+		defer freeValues()
+
+		handle, err := callErr("_yzma_model_load_params", ptr, vPtr, len(values))
+		if err != nil {
+			return 0, err
+		}
+		return Model(handle), nil
+	}
+	if params.VocabOnly != 0 || params.CheckTensors != 0 {
+		return 0, ErrNoContextParams
+	}
+
 	handle, err := callErr("_yzma_model_load", ptr, int(params.NGpuLayers))
 	if err != nil {
 		return 0, err

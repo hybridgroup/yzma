@@ -489,9 +489,12 @@ performance counters, and a stop flag for a long prompt.
 - `llama_sampler_init_logit_bias` takes two slices, the tokens and the biases,
   instead of a pointer to an array of `LogitBias`. A struct cannot cross the
   module boundary.
-- `llama_model_default_params` has `NGpuLayers` only.
+- `llama_model_default_params` has `NGpuLayers`, and with ABI version 17
+  `VocabOnly` and `CheckTensors`.
 - `llama_context_default_params` has `NCtx`, `NBatch`, `NUbatch`, `NSeqMax`,
-  `NThreads`, `PoolingType`, `Embeddings`, and `NoPerf`.
+  `NThreads`, `PoolingType`, `Embeddings`, `NoPerf`, `KVUnified`, and
+  `NOutputsMax`. ABI version 17 adds `NThreadsBatch`, `FlashAttentionType`,
+  `TypeK`, `TypeV`, `Offload_kqv`, `OpOffload`, and `SwaFull`.
 - `llama_set_abort_callback` takes a bool and not a Go function. The shim
   holds one flag that `Abort` sets. The CPU backend reads it after each node,
   and the WebGPU backend does not read it. Only the build with threads shares
