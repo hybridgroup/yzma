@@ -1,9 +1,13 @@
 package llama
 
 import (
+	"errors"
 	"os"
 	"slices"
 	"testing"
+	"unsafe"
+
+	"github.com/jupiterrider/ffi"
 )
 
 func TestStateSaveFile(t *testing.T) {
@@ -379,4 +383,156 @@ func TestStateFileNULPath(t *testing.T) {
 	if got, _ := StateSeqLoadFile(ctx, path, 0, tokens); got != 0 {
 		t.Errorf("StateSeqLoadFile with NUL path = %d, want 0", got)
 	}
+}
+
+func TestStateSeqCompatIDInvalidContext(t *testing.T) {
+	orig := hasStateSeqCompatID
+	t.Cleanup(func() { hasStateSeqCompatID = orig })
+
+	for _, has := range []bool{false, true} {
+		hasStateSeqCompatID = has
+		if id, err := StateSeqCompatID(0); id != 0 || !errors.Is(err, errInvalidContext) {
+			t.Fatalf("StateSeqCompatID(0) with hasStateSeqCompatID=%v returned (%d, %v), want (0, errInvalidContext)", has, id, err)
+		}
+	}
+}
+
+func TestStateSeqCompatIDMissingSymbol(t *testing.T) {
+	orig := hasStateSeqCompatID
+	t.Cleanup(func() { hasStateSeqCompatID = orig })
+
+	hasStateSeqCompatID = false
+	if id, err := StateSeqCompatID(Context(1)); id != 0 || !errors.Is(err, ErrNoStateSeqCompatID) {
+		t.Fatalf("StateSeqCompatID without symbol returned (%d, %v), want (0, ErrNoStateSeqCompatID)", id, err)
+	}
+}
+
+func TestStateSeqCompatIDPreserves64Bits(t *testing.T) {
+	origFunc := stateSeqCompatIDFunc
+	origHas := hasStateSeqCompatID
+	t.Cleanup(func() {
+		stateSeqCompatIDFunc = origFunc
+		hasStateSeqCompatID = origHas
+	})
+
+	const (
+		wantCtx = Context(0x123456789abcdef0)
+		wantID  = uint64(0xfedcba9876543210)
+	)
+	var gotCtx Context
+
+	var code unsafe.Pointer
+	closure := ffi.ClosureAlloc(unsafe.Sizeof(ffi.Closure{}), &code)
+	if closure == nil {
+		t.Fatal("ClosureAlloc returned nil")
+	}
+	defer ffi.ClosureFree(closure)
+
+	cb := ffi.NewCallback(func(cif *ffi.Cif, ret unsafe.Pointer, args *unsafe.Pointer, userData unsafe.Pointer) uintptr {
+		arg := unsafe.Slice(args, cif.NArgs)[0]
+		gotCtx = *(*Context)(arg)
+		*(*uint64)(ret) = wantID
+		return 0
+	})
+
+	var cif ffi.Cif
+	if status := ffi.PrepCif(&cif, ffi.DefaultAbi, 1, &ffi.TypeUint64, &ffi.TypePointer); status != ffi.OK {
+		t.Fatalf("PrepCif failed: %v", status)
+	}
+	if status := ffi.PrepClosureLoc(closure, &cif, cb, nil, code); status != ffi.OK {
+		t.Fatalf("PrepClosureLoc failed: %v", status)
+	}
+
+	stateSeqCompatIDFunc = ffi.Fun{Addr: uintptr(code), Cif: &cif}
+	hasStateSeqCompatID = true
+
+	got, err := StateSeqCompatID(wantCtx)
+	if err != nil {
+		t.Fatalf("StateSeqCompatID failed: %v", err)
+	}
+	if gotCtx != wantCtx {
+		t.Fatalf("callback saw context %#x, want %#x", gotCtx, wantCtx)
+	}
+	if got != wantID {
+		t.Fatalf("StateSeqCompatID = %#016x, want %#016x", got, wantID)
+	}
+}
+
+func TestStateSeqCompatID(t *testing.T) {
+	modelFile := testModelFileName(t)
+	testSetup(t)
+	defer testCleanup(t)
+
+	model, err := ModelLoadFromFile(modelFile, ModelDefaultParams())
+	if err != nil {
+		t.Fatalf("ModelLoadFromFile failed: %v", err)
+	}
+	defer ModelFree(model)
+
+	baseParams := ContextDefaultParams()
+	baseParams.NCtx = 64
+
+	ctx1, err := InitFromModel(model, baseParams)
+	if err != nil {
+		t.Fatalf("InitFromModel failed: %v", err)
+	}
+	defer Free(ctx1)
+
+	id1, err := StateSeqCompatID(ctx1)
+	if errors.Is(err, ErrNoStateSeqCompatID) {
+		t.Skip("library has no llama_state_seq_compat_id")
+	}
+	if err != nil {
+		t.Fatalf("StateSeqCompatID failed: %v", err)
+	}
+	if id1 == 0 {
+		t.Fatal("StateSeqCompatID returned 0")
+	}
+
+	ctx2, err := InitFromModel(model, baseParams)
+	if err != nil {
+		t.Fatalf("InitFromModel failed: %v", err)
+	}
+	defer Free(ctx2)
+
+	id2, err := StateSeqCompatID(ctx2)
+	if err != nil {
+		t.Fatalf("StateSeqCompatID failed: %v", err)
+	}
+	if id2 != id1 {
+		t.Fatalf("equivalent contexts gave %#016x and %#016x", id1, id2)
+	}
+
+	vocab := ModelGetVocab(model)
+	tokens := Tokenize(vocab, "This is a test", true, true)
+	if len(tokens) == 0 {
+		t.Fatal("Tokenize returned zero tokens")
+	}
+	if rc, err := Decode(ctx1, BatchGetOne(tokens)); err != nil || rc != 0 {
+		t.Fatalf("Decode failed: rc=%d err=%v", rc, err)
+	}
+	idAfterDecode, err := StateSeqCompatID(ctx1)
+	if err != nil {
+		t.Fatalf("StateSeqCompatID after decode failed: %v", err)
+	}
+	if idAfterDecode != id1 {
+		t.Fatalf("StateSeqCompatID changed after decode from %#016x to %#016x", id1, idAfterDecode)
+	}
+
+	ropeParams := baseParams
+	ropeParams.RopeFreqBase = 12345
+	ctxRoPE, err := InitFromModel(model, ropeParams)
+	if err != nil {
+		t.Fatalf("InitFromModel with custom RoPE base failed: %v", err)
+	}
+	defer Free(ctxRoPE)
+
+	idRoPE, err := StateSeqCompatID(ctxRoPE)
+	if err != nil {
+		t.Fatalf("StateSeqCompatID with custom RoPE base failed: %v", err)
+	}
+	if idRoPE == id1 {
+		t.Fatalf("StateSeqCompatID did not change for different RoPE base (%#016x)", idRoPE)
+	}
+	t.Logf("StateSeqCompatID default=%#016x rope=%#016x", id1, idRoPE)
 }
