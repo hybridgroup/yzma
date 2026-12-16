@@ -29,6 +29,7 @@ const (
 	GenAudioTypeKokoro
 	GenAudioTypeTinyVoca
 	GenAudioTypeVoxCPM2
+	GenAudioTypeReverb
 )
 
 // GenAudioInfo describes the audio generation model of a context.
