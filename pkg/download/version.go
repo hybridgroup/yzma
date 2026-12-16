@@ -11,7 +11,7 @@ package download
 //
 // Set it in the same commit that bumps version.go, then set it back to "" after the
 // release is tagged.
-var DefaultVersion = ""
+var DefaultVersion = "v1.2.0@sha256:68f0e69f78ec324fd8a16c42a758ccc72bdf122eb5c7a1e78b62d9e8963cb581"
 
 // DefaultTag returns [DefaultVersion] without its digest, for display to users. It
 // returns "" when there is no default version.
