@@ -238,6 +238,7 @@ Sometimes there are breaking changes to `llama.cpp` that require an update to `y
 | v1.0.0 | v1.33.0   |
 | v1.1.0 | v1.34.0   |
 | v1.1.1 | v1.35.0   |
+| v1.2.0 | v1.36.0   |
 
 A tagged release of `yzma` installs its own `llama.cpp` release by default, so `yzma install` without the `-version` flag gets the version in this table. Use `-version latest` to get the most recent nightly build instead. A build from the `main` branch always uses the most recent nightly build.
 
@@ -265,7 +266,8 @@ Here are some of the known compatible versions for the nightly builds of `llama.
 | b11960 - b12190  | v1.31.0 - v1.32.0   |
 | b12347 - b12423  | v1.33.0   |
 | b12669 - b12919  | v1.34.0   |
-| b12921+  | v1.35.0+   |
+| b12921 - b13171  | v1.35.0   |
+| b13263+  | v1.36.0+   |
 
 ## Benchmarks
 
