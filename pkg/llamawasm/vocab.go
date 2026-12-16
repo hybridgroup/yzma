@@ -46,11 +46,15 @@ func Tokenize(vocab Vocab, text string, addSpecial bool, parseSpecial bool) []To
 
 // Detokenize turns tokens back into text.
 //
-// The shim has no call for this. So the text comes from TokenToPiece on each
-// token, which is what a generation loop uses.
+// A module before ABI version 17 has no call for this. There the text comes
+// from TokenToPiece on each token, and removeSpecial has no effect.
 func Detokenize(vocab Vocab, tokens []Token, removeSpecial bool, unparseSpecial bool) string {
 	if !Loaded() {
 		return ""
+	}
+
+	if has("_yzma_detokenize") {
+		return detokenize(vocab, tokens, removeSpecial, unparseSpecial)
 	}
 
 	buf := make([]byte, 64)
@@ -63,6 +67,37 @@ func Detokenize(vocab Vocab, tokens []Token, removeSpecial bool, unparseSpecial 
 		out = append(out, buf[:n]...)
 	}
 	return string(out)
+}
+
+// detokenize runs llama_detokenize in the module, which ABI version 17 has.
+func detokenize(vocab Vocab, tokens []Token, removeSpecial, unparseSpecial bool) string {
+	if len(tokens) == 0 {
+		return ""
+	}
+
+	tokPtr, err := tokenScratch.reserve(len(tokens) * 4)
+	if err != nil {
+		return ""
+	}
+	writeTokens(tokPtr, tokens)
+
+	size := len(tokens)*8 + 16
+	for range 2 {
+		ptr, err := pieceScratch.reserve(size)
+		if err != nil {
+			return ""
+		}
+		n := call("_yzma_detokenize", int(vocab), tokPtr, len(tokens), ptr, size,
+			boolToInt(removeSpecial), boolToInt(unparseSpecial))
+		switch {
+		case n <= errBadHandle:
+			return ""
+		case n >= 0:
+			return string(readBytes(ptr, int(n)))
+		}
+		size = int(-n)
+	}
+	return ""
 }
 
 // TokenToPiece writes the text of one token into buf and returns the number of

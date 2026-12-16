@@ -15,7 +15,7 @@ section at the end.
 | --- | :-: | :-: |
 | `llama_backend_free` | yes | yes |
 | `llama_backend_init` | yes | yes |
-| `llama_flash_attn_type_name` | yes | no |
+| `llama_flash_attn_type_name` | yes | yes |
 | `llama_ftype_name` | yes | yes |
 | `llama_load_mode_from_str` | yes | no |
 | `llama_load_mode_name` | yes | no |
@@ -25,9 +25,9 @@ section at the end.
 | `llama_numa_init` | yes | no |
 | `llama_print_system_info` | yes | yes |
 | `llama_supports_gpu_offload` | yes | yes |
-| `llama_supports_mlock` | yes | no |
-| `llama_supports_mmap` | yes | no |
-| `llama_supports_rpc` | yes | no |
+| `llama_supports_mlock` | yes | yes |
+| `llama_supports_mmap` | yes | yes |
+| `llama_supports_rpc` | yes | yes |
 | `llama_time_us` | yes | yes |
 | `llama_version` | yes | yes |
 
@@ -41,8 +41,8 @@ section at the end.
 | `llama_model_decoder_start_token` | yes | yes |
 | `llama_model_default_params` | yes | partial |
 | `llama_model_desc` | yes | yes |
-| `llama_model_dflash_selector_top_k` | yes | no |
-| `llama_model_dflash_variant` | yes | no |
+| `llama_model_dflash_selector_top_k` | yes | yes |
+| `llama_model_dflash_variant` | yes | yes |
 | `llama_model_free` | yes | yes |
 | `llama_model_ftype` | yes | yes |
 | `llama_model_has_decoder` | yes | yes |
@@ -67,7 +67,7 @@ section at the end.
 | `llama_model_n_head_kv` | yes | yes |
 | `llama_model_n_head` | yes | yes |
 | `llama_model_n_layer_nextn` | yes | yes |
-| `llama_model_n_layer_swa` | yes | no |
+| `llama_model_n_layer_swa` | yes | yes |
 | `llama_model_n_layer` | yes | yes |
 | `llama_model_n_params` | yes | yes |
 | `llama_model_n_swa` | yes | yes |
@@ -77,8 +77,8 @@ section at the end.
 | `llama_model_rope_type` | yes | yes |
 | `llama_model_save_to_file` | yes | no |
 | `llama_model_size` | yes | yes |
-| `llama_model_target_layer_ids_n` | yes | no |
-| `llama_model_target_layer_ids` | yes | no |
+| `llama_model_target_layer_ids_n` | yes | yes |
+| `llama_model_target_layer_ids` | yes | yes |
 | `llama_split_path` | yes | no |
 | `llama_split_prefix` | yes | no |
 
@@ -86,7 +86,7 @@ section at the end.
 
 | Function | `yzma` | WebAssembly |
 | --- | :-: | :-: |
-| `llama_detokenize` | yes | partial |
+| `llama_detokenize` | yes | yes |
 | `llama_model_get_vocab` | yes | yes |
 | `llama_token_to_piece` | yes | yes |
 | `llama_tokenize` | yes | yes |
@@ -141,7 +141,7 @@ section at the end.
 | `llama_n_ctx` | yes | yes |
 | `llama_n_rs_seq` | yes | yes |
 | `llama_n_seq_max` | yes | yes |
-| `llama_n_spans_max` | yes | no |
+| `llama_n_spans_max` | yes | yes |
 | `llama_n_threads_batch` | yes | yes |
 | `llama_n_threads` | yes | yes |
 | `llama_n_ubatch` | yes | yes |
@@ -472,7 +472,7 @@ The WebAssembly column of each table above shows the state of the wrapper.
 | partial | The WebAssembly build has it with fewer options. See the notes. |
 | no | The shim does not export it. |
 
-231 functions reach WebAssembly, 224 complete and 7 partial, all of them among
+241 functions reach WebAssembly, 235 complete and 6 partial, all of them among
 the 338 that have a host wrapper. That is enough for text generation,
 embeddings, images, audio input, the parts of a multimodal prompt, chat
 templates, tool calling with a grammar, every host sampler, batches with more
@@ -482,8 +482,8 @@ performance counters, and a stop flag for a long prompt.
 
 ### Notes on the partial wrappers
 
-- `llama_detokenize` has no call in the shim. The Go side builds the text by
-  calling `llama_token_to_piece` on each token, and it ignores `removeSpecial`.
+- `llama_detokenize` needs ABI version 17. On an older module the Go side
+  builds the text with `llama_token_to_piece` and ignores `removeSpecial`.
 - `llama_log_set` cannot take a Go function as a callback. The shim holds the
   callback and the Go side only sets how much llama.cpp prints.
 - `llama_sampler_init_logit_bias` takes two slices, the tokens and the biases,

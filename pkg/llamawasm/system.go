@@ -50,3 +50,21 @@ func systemUint64(name string) uint64 {
 	}
 	return uint64(n)
 }
+
+// SupportsMmap reports whether llama.cpp can map a file. It is false in a
+// browser.
+func SupportsMmap() bool { return systemUint64("_yzma_supports_mmap") == 1 }
+
+// SupportsMlock reports whether llama.cpp can lock memory. It is false in a
+// browser.
+func SupportsMlock() bool { return systemUint64("_yzma_supports_mlock") == 1 }
+
+// SupportsRpc reports whether the module has the RPC backend. It is false in a
+// browser.
+func SupportsRpc() bool { return systemUint64("_yzma_supports_rpc") == 1 }
+
+// FlashAttnTypeName returns the name of a flash attention type. A module before
+// ABI version 17 returns an empty string.
+func FlashAttnTypeName(flashAttnType FlashAttentionType) string {
+	return callString("_yzma_flash_attn_type_name", 64, int(flashAttnType))
+}
