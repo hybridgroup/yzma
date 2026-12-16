@@ -1,12 +1,16 @@
 package llama
 
 import (
+	"errors"
 	"unsafe"
 
 	"github.com/hybridgroup/yzma/pkg/loader"
 	"github.com/hybridgroup/yzma/pkg/utils"
 	"github.com/jupiterrider/ffi"
 )
+
+// ErrNoStateSeqCompatID means the llama.cpp library does not export llama_state_seq_compat_id.
+var ErrNoStateSeqCompatID = errors.New("llama_state_seq_compat_id not found in library")
 
 var (
 	// LLAMA_API bool llama_state_save_file(
@@ -118,6 +122,10 @@ var (
 	//                 llama_seq_id   dest_seq_id,
 	//        llama_state_seq_flags   flags);
 	stateSeqSetDataExtFunc ffi.Fun
+
+	// LLAMA_API uint64_t llama_state_seq_compat_id(const struct llama_context * ctx);
+	stateSeqCompatIDFunc ffi.Fun
+	hasStateSeqCompatID  bool
 )
 
 func loadStateFuncs(lib loader.Lib) error {
@@ -175,7 +183,13 @@ func loadStateFuncs(lib loader.Lib) error {
 		return loadError("llama_state_seq_set_data_ext", err)
 	}
 
-	return err
+	hasStateSeqCompatID = prepStaging(lib, &stateSeqCompatIDFunc, []string{
+		"llama_state_seq_compat_id",
+		"_Z25llama_state_seq_compat_idPK13llama_context",
+		"?llama_state_seq_compat_id@@YA_KPEBUllama_context@@@Z",
+	}, &ffi.TypeUint64, &ffi.TypePointer)
+
+	return nil
 }
 
 // StateSaveFile saves the state to a file and returns true on success.
@@ -403,4 +417,19 @@ func StateSeqSetDataExt(ctx Context, src []byte, destSeqId SeqId, flags uint32) 
 	}
 	stateSeqSetDataExtFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&ctx), unsafe.Pointer(&srcPtr), &size, &destSeqId, &flags)
 	return uint64(result)
+}
+
+// StateSeqCompatID returns the compatibility ID for sequence state snapshots of ctx.
+// It returns [ErrNoStateSeqCompatID] when the library does not have the function.
+func StateSeqCompatID(ctx Context) (uint64, error) {
+	if ctx == 0 {
+		return 0, errInvalidContext
+	}
+	if !hasStateSeqCompatID {
+		return 0, ErrNoStateSeqCompatID
+	}
+	var result ffi.Arg
+	stateSeqCompatIDFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&ctx))
+
+	return uint64(result), nil
 }

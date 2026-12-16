@@ -296,6 +296,7 @@ These moved from the `src/llama-ext.h` staging header of `llama.cpp` into
 | `llama_state_get_size` | yes | yes |
 | `llama_state_load_file` | yes | no |
 | `llama_state_save_file` | yes | no |
+| `llama_state_seq_compat_id` | yes | no |
 | `llama_state_seq_get_data_ext` | yes | yes |
 | `llama_state_seq_get_data` | yes | yes |
 | `llama_state_seq_get_size_ext` | yes | yes |
