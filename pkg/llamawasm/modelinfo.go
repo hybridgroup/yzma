@@ -244,3 +244,76 @@ func metaString(name string, size int, args ...any) (string, bool) {
 	}
 	return "", false
 }
+
+// ModelNLayerSWA returns the number of sliding window attention layers, not
+// counting NextN layers. It returns [ErrModelNoNLayerSWA] for a module before
+// ABI version 17.
+func ModelNLayerSWA(model Model) (int32, error) {
+	if !has("_yzma_model_n_layer_swa") {
+		return 0, ErrModelNoNLayerSWA
+	}
+	n, err := callErr("_yzma_model_n_layer_swa", int(model))
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+// DFlashVariant is the head on the block of a DFlash draft model.
+type DFlashVariant int32
+
+const (
+	DFlashVariantNone     DFlashVariant = -1 // not a DFlash draft model
+	DFlashVariantDFlash   DFlashVariant = 0
+	DFlashVariantDFlash2  DFlashVariant = 1
+	DFlashVariantDSpark   DFlashVariant = 2
+	DFlashVariantLiliCorr DFlashVariant = 3
+)
+
+// ModelDFlashVariant returns the DFlash variant of a draft model, or
+// DFlashVariantNone. A module before ABI version 17 returns DFlashVariantNone.
+func ModelDFlashVariant(model Model) DFlashVariant {
+	if !has("_yzma_model_dflash_variant") {
+		return DFlashVariantNone
+	}
+	n := call("_yzma_model_dflash_variant", int(model))
+	if n < int32(DFlashVariantNone) {
+		return DFlashVariantNone
+	}
+	return DFlashVariant(n)
+}
+
+// ModelDFlashSelectorTopK returns how many candidate tokens a DFlash2 draft
+// keeps per block position, or 0 when the model has no selector head.
+func ModelDFlashSelectorTopK(model Model) int32 {
+	return modelInt("_yzma_model_dflash_selector_top_k", model)
+}
+
+// ModelTargetLayerIDs returns the layer ids of the target model that a draft
+// model reads features from, or nil.
+func ModelTargetLayerIDs(model Model) []int32 {
+	if !has("_yzma_model_target_layer_ids") {
+		return nil
+	}
+
+	size := 16
+	for range 2 {
+		ptr, err := outScratch.reserve(size * 4)
+		if err != nil {
+			return nil
+		}
+		n := int(call("_yzma_model_target_layer_ids", int(model), ptr, size))
+		switch {
+		case n <= 0:
+			return nil
+		case n <= size:
+			ids := make([]int32, n)
+			for i, t := range readTokens(ptr, n) {
+				ids[i] = int32(t)
+			}
+			return ids
+		}
+		size = n
+	}
+	return nil
+}

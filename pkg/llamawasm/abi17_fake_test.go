@@ -5,6 +5,7 @@ package llamawasm
 import (
 	"errors"
 	"reflect"
+	"strings"
 	"syscall/js"
 	"testing"
 )
@@ -64,6 +65,28 @@ globalThis.__yzmaABI17 = (function () {
 		_yzma_model_load_params: (path, values, n) => {
 			last = { path: str(path), values: ints(values, n) };
 			return 5;
+		},
+		_yzma_model_n_layer_swa: (model) => model === 1 ? 24 : -2,
+		_yzma_n_spans_max: () => 1024,
+		_yzma_model_dflash_variant: () => 1,
+		_yzma_model_dflash_selector_top_k: () => 8,
+		_yzma_model_target_layer_ids: (model, out, cap) => {
+			const ids = Array.from({ length: 20 }, (_, i) => i * 2);
+			new Int32Array(heap.buffer, out, Math.min(cap, ids.length)).set(ids.slice(0, cap));
+			return ids.length;
+		},
+		_yzma_supports_mmap: () => 0,
+		_yzma_supports_mlock: () => 0,
+		_yzma_supports_rpc: () => 0,
+		_yzma_flash_attn_type_name: (type, buf, cap) => put(["auto", "disabled", "enabled"][type + 1], buf, cap),
+		_yzma_detokenize: (vocab, tokens, n, buf, cap, remove, unparse) => {
+			const words = ["<s>", "hello", " wonderful world"];
+			let s = "";
+			for (const t of ints(tokens, n)) if (!(remove && t === 0)) s += words[t];
+			const b = enc.encode(s);
+			if (b.length > cap) return -b.length;
+			heap.set(b, buf);
+			return b.length;
 		},
 	};
 
@@ -141,6 +164,16 @@ func TestABI17CallsOnOlderModule(t *testing.T) {
 	if _, err := InitFromModel(Model(1), p); !errors.Is(err, ErrNoContextParams) {
 		t.Errorf("InitFromModel with a q8_0 cache gave %v, want ErrNoContextParams", err)
 	}
+	if _, err := ModelNLayerSWA(Model(1)); !errors.Is(err, ErrModelNoNLayerSWA) {
+		t.Errorf("ModelNLayerSWA gave %v, want ErrModelNoNLayerSWA", err)
+	}
+	if _, err := NSpansMax(Context(1)); !errors.Is(err, ErrNoNSpansMax) {
+		t.Errorf("NSpansMax gave %v, want ErrNoNSpansMax", err)
+	}
+	if v := ModelDFlashVariant(Model(1)); v != DFlashVariantNone {
+		t.Errorf("ModelDFlashVariant gave %d, want DFlashVariantNone", v)
+	}
+
 	mp := ModelDefaultParams()
 	mp.VocabOnly = 1
 	if _, err := ModelLoadFromFile("m.gguf", mp); !errors.Is(err, ErrNoContextParams) {
@@ -188,5 +221,48 @@ func TestModelParams(t *testing.T) {
 	want := `{"path":"m.gguf","values":[99,1,0]}`
 	if got := helper.Call("last").String(); got != want {
 		t.Errorf("the shim got\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestABI17Accessors(t *testing.T) {
+	fakeABI17(t)
+
+	if n, err := ModelNLayerSWA(Model(1)); err != nil || n != 24 {
+		t.Errorf("ModelNLayerSWA gave %d, %v, want 24", n, err)
+	}
+	if _, err := ModelNLayerSWA(Model(9)); err == nil {
+		t.Error("ModelNLayerSWA of a bad handle gave no error")
+	}
+	if n, err := NSpansMax(Context(1)); err != nil || n != 1024 {
+		t.Errorf("NSpansMax gave %d, %v, want 1024", n, err)
+	}
+	if v := ModelDFlashVariant(Model(1)); v != DFlashVariantDFlash2 {
+		t.Errorf("ModelDFlashVariant gave %d, want DFlashVariantDFlash2", v)
+	}
+	if k := ModelDFlashSelectorTopK(Model(1)); k != 8 {
+		t.Errorf("ModelDFlashSelectorTopK gave %d, want 8", k)
+	}
+	ids := ModelTargetLayerIDs(Model(1))
+	if len(ids) != 20 || ids[0] != 0 || ids[19] != 38 {
+		t.Errorf("ModelTargetLayerIDs gave %v", ids)
+	}
+	if SupportsMmap() || SupportsMlock() || SupportsRpc() {
+		t.Error("a browser module supports mmap, mlock or rpc")
+	}
+	if got := FlashAttnTypeName(FlashAttentionTypeEnabled); got != "enabled" {
+		t.Errorf("FlashAttnTypeName gave %q, want enabled", got)
+	}
+}
+
+func TestDetokenize(t *testing.T) {
+	fakeABI17(t)
+
+	tokens := []Token{0, 1, 2, 2, 2, 2, 2, 2, 2, 2}
+	want := "<s>hello" + strings.Repeat(" wonderful world", 8)
+	if got := Detokenize(Vocab(1), tokens, false, true); got != want {
+		t.Errorf("Detokenize gave %q, want %q", got, want)
+	}
+	if got := Detokenize(Vocab(1), tokens, true, true); got != strings.TrimPrefix(want, "<s>") {
+		t.Errorf("Detokenize with removeSpecial gave %q", got)
 	}
 }

@@ -34,7 +34,8 @@ const (
 	//                    groups, SamplerApply, and a few accessors,
 	//                    16 pool spans and attention scopes, 17 chats
 	//                    with more than one message and the rest of the
-	//                    context and model parameters
+	//                    context and model parameters, Detokenize, and
+	//                    a few accessors
 )
 
 // Error codes that the shim returns. These match the values in
@@ -97,6 +98,14 @@ var (
 	// ErrNoContextParams means the module predates the context and model
 	// parameters past the first few, which arrived in ABI version 17.
 	ErrNoContextParams = errors.New("llamawasm: this llama.cpp module cannot apply these context or model parameters, install a newer build")
+
+	// ErrModelNoNLayerSWA means the module predates ModelNLayerSWA, which
+	// arrived in ABI version 17. The name matches llama.ErrModelNoNLayerSWA.
+	ErrModelNoNLayerSWA = errors.New("llamawasm: this llama.cpp module has no llama_model_n_layer_swa, install a newer build")
+
+	// ErrNoNSpansMax means the module predates NSpansMax, which arrived in ABI
+	// version 17. The name matches llama.ErrNoNSpansMax.
+	ErrNoNSpansMax = errors.New("llamawasm: this llama.cpp module has no llama_n_spans_max, install a newer build")
 
 	// ErrNoPerf means the module predates the performance counters, which
 	// arrived in ABI version 9.

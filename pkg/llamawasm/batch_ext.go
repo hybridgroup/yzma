@@ -560,3 +560,16 @@ func indexFalse(v []bool) int {
 	}
 	return -1
 }
+
+// NSpansMax returns the most pool spans that one microbatch of the context
+// accepts. It returns [ErrNoNSpansMax] for a module before ABI version 17.
+func NSpansMax(ctx Context) (uint32, error) {
+	if !has("_yzma_n_spans_max") {
+		return 0, ErrNoNSpansMax
+	}
+	n, err := callErr("_yzma_n_spans_max", int(ctx))
+	if err != nil {
+		return 0, err
+	}
+	return uint32(n), nil
+}
