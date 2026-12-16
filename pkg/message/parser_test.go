@@ -1013,12 +1013,12 @@ func TestParseToolCalls_InlineJSON_NestedToolCalls(t *testing.T) {
 			wantText: `{"tool_calls":[]}`,
 		},
 		{
-			name:     "nested inside outer object that also has name key",
-			response: `{"name":"wrapper","calls":[{"name":"get","args":{"a":1}}]}`,
+			name:     "malformed outer candidate steps one byte and recovers inner call",
+			response: `{"name": broken {"name":"get","args":{"a":1}}}`,
 			wantName: "get",
 			wantArgK: "a",
 			wantArgV: "1",
-			wantText: `{"name":"wrapper","calls":[]}`,
+			wantText: `{"name": broken }`,
 		},
 	}
 
@@ -1033,6 +1033,53 @@ func TestParseToolCalls_InlineJSON_NestedToolCalls(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestParseToolCalls_InlineJSON_ValidNonToolObjectSkippedWhole(t *testing.T) {
+	noCallInputs := []struct {
+		name  string
+		input string
+	}{
+		{
+			name:  "data object with whitespace name and call-shaped args",
+			input: `Data {"name": "John Smith", "args": {"name":"f","args":{"a":"b"}}} end.`,
+		},
+		{
+			name:  "data object with args before whitespace name",
+			input: `Data {"args": {"name":"f","args":{"a":"b"}}, "name": "John Smith"} end.`,
+		},
+		{
+			name:  "data object with non-string name and call-shaped args",
+			input: `Data {"name": 123, "args": {"name":"f","args":{"a":"b"}}} end.`,
+		},
+		{
+			name:  "valid non-tool object with name key and nested call-shaped element",
+			input: `{"name":"wrapper","calls":[{"name":"get","args":{"a":1}}]}`,
+		},
+	}
+
+	for _, tc := range noCallInputs {
+		t.Run(tc.name, func(t *testing.T) {
+			if calls := ParseToolCalls(tc.input); len(calls) != 0 {
+				t.Fatalf("expected 0 calls, got %+v", calls)
+			}
+			if got := StripMarkup(tc.input); got != tc.input {
+				t.Errorf("StripMarkup modified valid non-tool JSON:\n got: %q\nwant: %q", got, tc.input)
+			}
+		})
+	}
+
+	t.Run("skips valid non-tool object then parses following inline call", func(t *testing.T) {
+		in := `Data {"name": "John Smith", "args": {"name":"f","args":{"a":"b"}}} {"name":"real","args":{"x":"1"}}`
+		calls := ParseToolCalls(in)
+		if len(calls) != 1 || calls[0].Function.Name != "real" || calls[0].Function.Arguments["x"] != "1" {
+			t.Fatalf("ParseToolCalls: got %+v, want [real(x=1)]", calls)
+		}
+		wantStrip := `Data {"name": "John Smith", "args": {"name":"f","args":{"a":"b"}}}`
+		if got := StripMarkup(in); got != wantStrip {
+			t.Errorf("StripMarkup:\n got: %q\nwant: %q", got, wantStrip)
+		}
+	})
 }
 
 func TestParseToolCalls_InlineJSON_ManyUnclosedBraces(t *testing.T) {
