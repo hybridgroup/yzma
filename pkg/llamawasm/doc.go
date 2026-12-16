@@ -86,8 +86,8 @@
 // and message packages are pure Go, so they render a multi turn conversation
 // and parse the tool calls that come back. See examples/wasm/tools.
 //
-// [ChatApplyTemplate] takes only one message, which is enough for a question
-// about an image.
+// [ChatApplyTemplateMessages] formats a chat with a built-in llama.cpp
+// template and needs ABI version 17. [ChatApplyTemplate] takes one message.
 //
 // # Limits
 //

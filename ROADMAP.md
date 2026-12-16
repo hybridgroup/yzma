@@ -285,8 +285,8 @@ These moved from the `src/llama-ext.h` staging header of `llama.cpp` into
 
 | Function | `yzma` | WebAssembly |
 | --- | :-: | :-: |
-| `llama_chat_apply_template` | yes | partial |
-| `llama_chat_builtin_templates` | yes | no |
+| `llama_chat_apply_template` | yes | yes |
+| `llama_chat_builtin_templates` | yes | yes |
 
 ### State Functions
 
@@ -461,7 +461,7 @@ Note that these functions are considered by `llama.cpp` to be experimental, and 
 The `pkg/llamawasm` package drives a WebAssembly build of `llama.cpp`. It does
 not use the C API directly. A C shim in the
 [llama-cpp-builder](https://github.com/hybridgroup/llama-cpp-builder) repository
-exposes a small, versioned set of calls, currently ABI 16. So a `llama.cpp`
+exposes a small, versioned set of calls, currently ABI 17. So a `llama.cpp`
 function only reaches the browser after the shim exports it.
 
 The WebAssembly column of each table above shows the state of the wrapper.
@@ -472,7 +472,7 @@ The WebAssembly column of each table above shows the state of the wrapper.
 | partial | The WebAssembly build has it with fewer options. See the notes. |
 | no | The shim does not export it. |
 
-230 functions reach WebAssembly, 222 complete and 8 partial, all of them among
+231 functions reach WebAssembly, 224 complete and 7 partial, all of them among
 the 338 that have a host wrapper. That is enough for text generation,
 embeddings, images, audio input, the parts of a multimodal prompt, chat
 templates, tool calling with a grammar, every host sampler, batches with more
@@ -484,9 +484,6 @@ performance counters, and a stop flag for a long prompt.
 
 - `llama_detokenize` has no call in the shim. The Go side builds the text by
   calling `llama_token_to_piece` on each token, and it ignores `removeSpecial`.
-- `llama_chat_apply_template` takes one message, which is enough for a
-  question about an image. For a multi-turn conversation, render the template
-  from `llama_model_chat_template` with the `template` package.
 - `llama_log_set` cannot take a Go function as a callback. The shim holds the
   callback and the Go side only sets how much llama.cpp prints.
 - `llama_sampler_init_logit_bias` takes two slices, the tokens and the biases,
@@ -511,9 +508,7 @@ performance counters, and a stop flag for a long prompt.
 
 In order of value.
 
-1. **Multi-turn chat in `llama_chat_apply_template`.** The shim only takes one
-   message for now.
-2. **Audio output.** The `mtmd_helper_gen_audio_*` calls, the voice calls, and
+1. **Audio output.** The `mtmd_helper_gen_audio_*` calls, the voice calls, and
    the audio stream calls.
 
 `llama_sampler_apply` is not planned. It takes a `llama_token_data_array`, and no

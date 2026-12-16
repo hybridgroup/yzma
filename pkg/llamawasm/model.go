@@ -2,7 +2,10 @@
 
 package llamawasm
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // ModelLoadFromFile loads a model from a file in the llama.cpp module
 // filesystem.
@@ -93,11 +96,96 @@ func (m Model) String() string {
 	return fmt.Sprintf("model(%d)", int32(m))
 }
 
+// ChatMessage is one message of a chat. Unlike llama.ChatMessage it holds Go
+// strings, because the shim copies them.
+type ChatMessage struct {
+	Role    string
+	Content string
+}
+
+// NewChatMessage creates a chat message.
+func NewChatMessage(role, content string) ChatMessage {
+	return ChatMessage{Role: role, Content: content}
+}
+
+// ChatApplyTemplateMessages formats a chat with a template, which is the text
+// of a template, such as from [ModelChatTemplate], or the name of a built-in
+// template. Set addAssistant to add the start of the assistant turn.
+//
+// It is llama.ChatApplyTemplate without the buffer, and needs ABI version 17.
+// llama.cpp only knows the built-in templates and does not run Jinja. For
+// tool calling, render the template with the yzma template package.
+func ChatApplyTemplateMessages(template string, chat []ChatMessage, addAssistant bool) (string, error) {
+	if !Loaded() {
+		return "", ErrNotLoaded
+	}
+	if !has("_yzma_chat_apply_template_n") {
+		return "", ErrNoChat
+	}
+
+	roles := make([]string, len(chat))
+	contents := make([]string, len(chat))
+	size := len(template) + 512
+	for i, m := range chat {
+		if strings.IndexByte(m.Role, 0) >= 0 || strings.IndexByte(m.Content, 0) >= 0 {
+			return "", fmt.Errorf("llamawasm: message %d holds a NUL byte", i)
+		}
+		roles[i], contents[i] = m.Role, m.Content
+		size += len(m.Role) + len(m.Content)
+	}
+
+	tmplPtr, freeTmpl, err := allocString(template)
+	if err != nil {
+		return "", err
+	}
+	defer freeTmpl()
+
+	rolesPtr, freeRoles, err := allocStrings(roles)
+	if err != nil {
+		return "", err
+	}
+	defer freeRoles()
+
+	contentsPtr, freeContents, err := allocStrings(contents)
+	if err != nil {
+		return "", err
+	}
+	defer freeContents()
+
+	for {
+		outPtr, err := pieceScratch.reserve(size)
+		if err != nil {
+			return "", err
+		}
+
+		n := call("_yzma_chat_apply_template_n", tmplPtr, rolesPtr, contentsPtr, len(chat),
+			boolToInt(addAssistant), outPtr, size)
+		switch {
+		case n == errTooSmall && size < 1<<24:
+			size *= 4
+			continue
+		case n < 0:
+			return "", shimError("_yzma_chat_apply_template_n", n)
+		default:
+			return string(readBytes(outPtr, int(n))), nil
+		}
+	}
+}
+
+// ChatBuiltinTemplates returns the names of the chat templates that llama.cpp
+// knows. A module before ABI version 17 returns nil.
+func ChatBuiltinTemplates() []string {
+	blob := callString("_yzma_chat_builtin_templates", 1024)
+	if blob == "" {
+		return nil
+	}
+	return strings.Split(strings.TrimSuffix(blob, "\x00"), "\x00")
+}
+
 // ChatApplyTemplate formats one message with the model chat template.
 //
 // One message is enough for a prompt with a question about an image. For a
-// multi turn chat or tool calling, render the template from
-// [ModelChatTemplate] with the yzma template package.
+// chat with more than one message, use [ChatApplyTemplateMessages].
 //
 // addAssistant adds the start of the assistant turn. This makes the model
 // answer instead of continuing the message.
