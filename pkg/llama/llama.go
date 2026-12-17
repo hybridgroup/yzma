@@ -452,6 +452,7 @@ type ModelQuantizeParams struct {
 	TargetExclude        *byte   // pointer to excluded GGML_TYPEs
 	AbortCallback        uintptr // callback to abort quantization
 	AbortCallbackData    uintptr // user data for abort callback
+	DklProbes            *byte   // pointer to delta-KL probe data
 }
 
 // Chat message

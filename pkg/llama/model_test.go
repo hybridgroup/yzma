@@ -747,8 +747,8 @@ func TestModelLoadCallback(t *testing.T) {
 }
 
 func TestModelQuantizeParamsLayout(t *testing.T) {
-	if size := unsafe.Sizeof(ModelQuantizeParams{}); size != 136 {
-		t.Fatalf("ModelQuantizeParams size %d does not match C size 136", size)
+	if size := unsafe.Sizeof(ModelQuantizeParams{}); size != 144 {
+		t.Fatalf("ModelQuantizeParams size %d does not match C size 144", size)
 	}
 }
 
