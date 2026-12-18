@@ -355,14 +355,13 @@ func parseBareQwenFunctionCalls(response string) []ToolCall {
 			break
 		}
 		afterStart := s + len("<tool_call>")
-		eRel := strings.Index(r[afterStart:], "</tool_call>")
-		if eRel == -1 {
-			// Match parseStandardToolCalls, which treats an unclosed trailing
-			// <tool_call> block as extending to end-of-string.
+		_, next, closed := scanStandardToolCallBlock(r[afterStart:])
+		if !closed {
+			// Match parseStandardToolCalls for unclosed trailing blocks.
 			wrapped = append(wrapped, span{offset + s, len(response)})
 			break
 		}
-		end := afterStart + eRel + len("</tool_call>")
+		end := afterStart + next
 		wrapped = append(wrapped, span{offset + s, offset + end})
 		r = r[end:]
 		offset += end
