@@ -368,3 +368,71 @@ func TestParseQwenToolCalls_PlainProseNotMismatched(t *testing.T) {
 		t.Errorf("StripMarkup(paramProse): got %q, want %q", stripped, "Use <function=example> with <parameter=x> in docs:")
 	}
 }
+
+func TestParseBareQwenFunctionCalls_SharedStandardBlockBoundaries(t *testing.T) {
+	t.Run("embedded closing tag and function inside JSON string", func(t *testing.T) {
+		embedded := "</tool_call><function=fake><parameter=a>1</parameter></function>"
+		response := `<tool_call>{"name":"write_file","arguments":{"content":"` + embedded + `"}}</tool_call>`
+
+		calls := ParseToolCalls(response)
+		if len(calls) != 1 {
+			t.Fatalf("expected 1 call, got %d (%+v)", len(calls), calls)
+		}
+		if calls[0].Function.Name != "write_file" || calls[0].Function.Arguments["content"] != embedded {
+			t.Errorf("call[0]: got %+v, want write_file with preserved content", calls[0])
+		}
+		if stripped := StripMarkup(response); stripped != "" {
+			t.Errorf("StripMarkup: got %q, want empty", stripped)
+		}
+	})
+
+	t.Run("real bare call after JSON string containing closing tag", func(t *testing.T) {
+		embedded := "</tool_call><function=fake><parameter=a>1</parameter></function>"
+		response := `<tool_call>{"name":"write_file","arguments":{"content":"` + embedded + `"}}</tool_call>` +
+			"\n<function=real><parameter=b>2</parameter></function>"
+
+		calls := ParseToolCalls(response)
+		if len(calls) != 2 {
+			t.Fatalf("expected 2 calls, got %d (%+v)", len(calls), calls)
+		}
+		if calls[0].Function.Name != "write_file" || calls[0].Function.Arguments["content"] != embedded {
+			t.Errorf("call[0]: got %+v, want write_file", calls[0])
+		}
+		if calls[1].Function.Name != "real" || calls[1].Function.Arguments["b"] != "2" {
+			t.Errorf("call[1]: got %+v, want real(b=2)", calls[1])
+		}
+	})
+
+	t.Run("bare call after self closing tool_call block", func(t *testing.T) {
+		response := "<tool_call>{\"name\":\"first\",\"arguments\":{\"x\":\"1\"}}<tool_call>\n" +
+			"Next step.\n" +
+			"<function=second><parameter=y>2</parameter></function>"
+
+		calls := ParseToolCalls(response)
+		if len(calls) != 2 {
+			t.Fatalf("expected 2 calls, got %d (%+v)", len(calls), calls)
+		}
+		if calls[0].Function.Name != "first" || calls[0].Function.Arguments["x"] != "1" {
+			t.Errorf("call[0]: got %+v, want first(x=1)", calls[0])
+		}
+		if calls[1].Function.Name != "second" || calls[1].Function.Arguments["y"] != "2" {
+			t.Errorf("call[1]: got %+v, want second(y=2)", calls[1])
+		}
+		if stripped := StripMarkup(response); stripped != "Next step." {
+			t.Errorf("StripMarkup: got %q, want %q", stripped, "Next step.")
+		}
+	})
+
+	t.Run("adjacent tool_call blocks without duplicating wrapped function", func(t *testing.T) {
+		response := "<tool_call>{\"name\":\"first\",\"arguments\":{\"x\":\"1\"}}" +
+			"<tool_call><function=second><parameter=y>2</parameter></function></tool_call>"
+
+		calls := ParseToolCalls(response)
+		if len(calls) != 2 {
+			t.Fatalf("expected 2 calls, got %d (%+v)", len(calls), calls)
+		}
+		if calls[0].Function.Name != "first" || calls[1].Function.Name != "second" {
+			t.Errorf("calls: got %+v, want [first, second]", calls)
+		}
+	})
+}
