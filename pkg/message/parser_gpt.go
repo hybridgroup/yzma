@@ -8,6 +8,22 @@ import (
 
 const gptMessageMarker = "<|message|>"
 
+// A GPT call can contain another format's markers in its JSON arguments.
+// Only give it priority if no other call has already started.
+func hasLeadingGPTCall(s string) bool {
+	i := strings.Index(s, gptMessageMarker)
+	if i < 0 || nextGPTMarkerAt(s, i, 0) < 0 {
+		return false
+	}
+	prefix := s[:i]
+	for _, opener := range []string{"{", "<tool_call>", "<|tool_call>", "<function=", olalaToolsChannel} {
+		if strings.Contains(prefix, opener) {
+			return false
+		}
+	}
+	return detectFormatByMarkers(prefix) == FormatAuto
+}
+
 // findGPTToolCallDot locates the ".FUNC_NAME" prefix immediately preceding a
 // <|message|> marker within before[minIdx:]. Scanning backwards from the marker
 // avoids mistaking earlier sentence periods or decimal numbers in prose for a

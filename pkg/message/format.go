@@ -58,6 +58,13 @@ const (
 // structural markers in the content — it does NOT inspect model names. Use
 // DetectFormatFromPath to identify the format from a model file path.
 func DetectFormat(content string) Format {
+	if hasLeadingGPTCall(content) {
+		return FormatGPT
+	}
+	return detectFormatByMarkers(content)
+}
+
+func detectFormatByMarkers(content string) Format {
 	switch {
 	case strings.HasPrefix(content, "{\"name\""):
 		return FormatStandard
@@ -73,7 +80,7 @@ func DetectFormat(content string) Format {
 		return FormatGemma
 	case strings.Contains(content, lfmToolCallStart):
 		return FormatLFM
-	case strings.Contains(content, "<|message|>"):
+	case strings.Contains(content, gptMessageMarker):
 		return FormatGPT
 	default:
 		return FormatAuto
