@@ -120,6 +120,50 @@ func TestParseGPTToolCalls_ViaParseToolCalls(t *testing.T) {
 	}
 }
 
+func TestGPTFormatMarkersInArguments(t *testing.T) {
+	for _, text := range []string{
+		"Phone call: Friday", "[TOOL_CALLS]", "<arg_key>",
+		"<toolcalls>", "<|tool_call_start|>", "<|tool_call>",
+	} {
+		t.Run(text, func(t *testing.T) {
+			response := `Taking notes. .save <|message|>{"text":"` + text + `"}`
+			if got := DetectFormat(response); got != FormatGPT {
+				t.Errorf("DetectFormat = %v, want FormatGPT", got)
+			}
+			calls := ParseToolCalls(response)
+			if len(calls) != 1 || calls[0].Function.Name != "save" || calls[0].Function.Arguments["text"] != text {
+				t.Fatalf("expected save with original text %q, got %+v", text, calls)
+			}
+		})
+	}
+}
+
+func TestGPTArgumentsResemblingAnInlineCall(t *testing.T) {
+	calls := ParseToolCalls(`.describe <|message|>{"name":"weather","arguments":{"city":"Paris"}}`)
+	if len(calls) != 1 || calls[0].Function.Name != "describe" {
+		t.Fatalf("expected describe, got %+v", calls)
+	}
+	args := calls[0].Function.Arguments
+	if args["name"] != "weather" || args["arguments"] != `{"city":"Paris"}` {
+		t.Errorf("unexpected arguments: %v", args)
+	}
+}
+
+func TestGPTExampleInsideAnotherCall(t *testing.T) {
+	const example = `.example <|message|>{}`
+	for _, response := range []string{
+		`<tool_call>{"name":"save","arguments":{"text":"` + example + `"}}</tool_call>`,
+		`{"name":"save","arguments":{"text":"` + example + `"}}`,
+		`save<arg_key>text</arg_key><arg_value>` + example + `</arg_value>`,
+		"Taking notes. <function=save>\n<parameter=text>\n" + example + "\n</parameter>\n</function>",
+	} {
+		calls := ParseToolCalls(response)
+		if len(calls) != 1 || calls[0].Function.Name != "save" || calls[0].Function.Arguments["text"] != example {
+			t.Errorf("expected save with the GPT example intact, got %+v", calls)
+		}
+	}
+}
+
 func TestStripMarkup_GPT_Single(t *testing.T) {
 	s := `.get_weather <|message|>{"location": "NYC"}The weather is nice.`
 	got := StripMarkup(s)

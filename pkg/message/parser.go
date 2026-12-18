@@ -9,6 +9,10 @@ import (
 // ParseToolCalls attempts to parse tool calls from a model response,
 // detecting the grammar in order and returning the first match.
 func ParseToolCalls(response string) []ToolCall {
+	if hasLeadingGPTCall(response) {
+		return parseGPTToolCalls(response)
+	}
+
 	// Normalise Phi-4's pipe-prefixed <|tool_call> opening tag to the
 	// canonical <tool_call> form so parseStandardToolCalls can find it.
 	// (The closing </tool_call> is already canonical in Phi-4 output.)
