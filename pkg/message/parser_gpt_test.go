@@ -138,6 +138,33 @@ func TestGPTFormatMarkersInArguments(t *testing.T) {
 	}
 }
 
+func TestGPTCallAfterProse(t *testing.T) {
+	for _, tt := range []struct {
+		name, response, function, key, value string
+	}{
+		{
+			"analysis channel",
+			`<|channel|>analysis<|message|>I will call: weather.<|end|><|start|>assistant<|channel|>commentary to=functions.get_weather <|constrain|>json<|message|>{"city":"Paris"}`,
+			"get_weather", "city", "Paris",
+		},
+		{
+			"plain text",
+			`Note call: soon. .save <|message|>{"text":"x"}`,
+			"save", "text", "x",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := DetectFormat(tt.response); got != FormatGPT {
+				t.Errorf("DetectFormat = %v, want FormatGPT", got)
+			}
+			calls := ParseToolCalls(tt.response)
+			if len(calls) != 1 || calls[0].Function.Name != tt.function || calls[0].Function.Arguments[tt.key] != tt.value {
+				t.Fatalf("expected %s with %s=%q, got %+v", tt.function, tt.key, tt.value, calls)
+			}
+		})
+	}
+}
+
 func TestGPTArgumentsResemblingAnInlineCall(t *testing.T) {
 	calls := ParseToolCalls(`.describe <|message|>{"name":"weather","arguments":{"city":"Paris"}}`)
 	if len(calls) != 1 || calls[0].Function.Name != "describe" {
@@ -152,6 +179,7 @@ func TestGPTArgumentsResemblingAnInlineCall(t *testing.T) {
 func TestGPTExampleInsideAnotherCall(t *testing.T) {
 	const example = `.example <|message|>{}`
 	for _, response := range []string{
+		`call:save{text:"` + example + `"}`,
 		`<tool_call>{"name":"save","arguments":{"text":"` + example + `"}}</tool_call>`,
 		`{"name":"save","arguments":{"text":"` + example + `"}}`,
 		`save<arg_key>text</arg_key><arg_value>` + example + `</arg_value>`,

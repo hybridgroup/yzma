@@ -61,10 +61,6 @@ func DetectFormat(content string) Format {
 	if hasLeadingGPTCall(content) {
 		return FormatGPT
 	}
-	return detectFormatByMarkers(content)
-}
-
-func detectFormatByMarkers(content string) Format {
 	switch {
 	case strings.HasPrefix(content, "{\"name\""):
 		return FormatStandard

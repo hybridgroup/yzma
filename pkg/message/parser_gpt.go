@@ -8,20 +8,21 @@ import (
 
 const gptMessageMarker = "<|message|>"
 
-// A GPT call can contain another format's markers in its JSON arguments.
-// Only give it priority if no other call has already started.
+// A bare "call:" in prose is not a Gemma call until its opening brace.
 func hasLeadingGPTCall(s string) bool {
-	i := strings.Index(s, gptMessageMarker)
-	if i < 0 || nextGPTMarkerAt(s, i, 0) < 0 {
+	_, _, jsonStart := findGPTCallHeader(s)
+	if jsonStart < 0 {
 		return false
 	}
-	prefix := s[:i]
-	for _, opener := range []string{"{", "<tool_call>", "<|tool_call>", "<function=", olalaToolsChannel} {
-		if strings.Contains(prefix, opener) {
+	for _, opener := range []string{
+		"{", "<tool_call>", "<|tool_call>", "<function=", "<arg_key>",
+		"[TOOL_CALLS]", lfmToolCallStart, olalaToolsChannel, olalaToolCalls,
+	} {
+		if strings.Contains(s[:jsonStart], opener) {
 			return false
 		}
 	}
-	return detectFormatByMarkers(prefix) == FormatAuto
+	return true
 }
 
 // findGPTToolCallDot locates the ".FUNC_NAME" prefix immediately preceding a
@@ -176,14 +177,13 @@ func scanGPTJSONArgs(rest string) (end int, complete bool) {
 	return len(rest), false
 }
 
-// scanGPTSpan locates the next GPT tool call block in s and computes its span
-// across parsing, markup stripping, and TextAfterToolCalls.
-func scanGPTSpan(s string) (gptSpan, bool) {
+// Skip non-call messages, such as a leading analysis channel.
+func findGPTCallHeader(s string) (dot int, name string, jsonStart int) {
 	searchFrom := 0
 	for searchFrom < len(s) {
 		relMsg := strings.Index(s[searchFrom:], gptMessageMarker)
 		if relMsg == -1 {
-			return gptSpan{}, false
+			break
 		}
 		msgIdx := searchFrom + relMsg
 		afterMarker := msgIdx + len(gptMessageMarker)
@@ -200,17 +200,26 @@ func scanGPTSpan(s string) (gptSpan, bool) {
 			continue
 		}
 
-		jsonStart := afterMarker + wsOff
-		endIdx, complete := scanGPTJSONArgs(s[jsonStart:])
-		return gptSpan{
-			start:    dotIdx,
-			end:      jsonStart + endIdx,
-			name:     name,
-			argsJSON: s[jsonStart : jsonStart+endIdx],
-			complete: complete,
-		}, true
+		return dotIdx, name, afterMarker + wsOff
 	}
-	return gptSpan{}, false
+	return -1, "", -1
+}
+
+// scanGPTSpan locates the next GPT tool call block in s and computes its span
+// across parsing, markup stripping, and TextAfterToolCalls.
+func scanGPTSpan(s string) (gptSpan, bool) {
+	dotIdx, name, jsonStart := findGPTCallHeader(s)
+	if jsonStart < 0 {
+		return gptSpan{}, false
+	}
+	endIdx, complete := scanGPTJSONArgs(s[jsonStart:])
+	return gptSpan{
+		start:    dotIdx,
+		end:      jsonStart + endIdx,
+		name:     name,
+		argsJSON: s[jsonStart : jsonStart+endIdx],
+		complete: complete,
+	}, true
 }
 
 // lastGPTToolCallEnd returns the byte offset after the last complete GPT tool
