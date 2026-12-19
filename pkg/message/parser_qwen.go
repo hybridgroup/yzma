@@ -2,7 +2,6 @@ package message
 
 import (
 	"encoding/json"
-	"strconv"
 	"strings"
 )
 
@@ -214,7 +213,9 @@ func buildQwenToolCall(name, funcBody string) ToolCall {
 	var args map[string]string
 	trimmed := strings.TrimSpace(funcBody)
 	if strings.HasPrefix(trimmed, "{") {
-		args = parseQwenJSONArgs(trimmed)
+		var raw map[string]any
+		decodeToolJSON([]byte(trimmed), &raw)
+		args = stringifyToolArgs(flattenNestedArguments(raw))
 	}
 	if len(args) == 0 && strings.Contains(funcBody, qwenParamOpen) {
 		args = make(map[string]string)
@@ -252,41 +253,6 @@ func buildQwenToolCall(name, funcBody string) ToolCall {
 			Arguments: args,
 		},
 	}
-}
-
-func parseQwenJSONArgs(body string) map[string]string {
-	args := make(map[string]string)
-	trimmed := strings.TrimSpace(body)
-	if !strings.HasPrefix(trimmed, "{") {
-		return args
-	}
-	var raw map[string]interface{}
-	if err := json.Unmarshal([]byte(trimmed), &raw); err != nil {
-		if repaired := repairJSON(trimmed); repaired != trimmed {
-			_ = json.Unmarshal([]byte(repaired), &raw)
-		}
-	}
-	if len(raw) == 0 {
-		return args
-	}
-	raw = flattenNestedArguments(raw)
-	for k, v := range raw {
-		switch val := v.(type) {
-		case string:
-			args[k] = val
-		case float64:
-			args[k] = strconv.FormatFloat(val, 'f', -1, 64)
-		case int:
-			args[k] = strconv.Itoa(val)
-		case json.Number:
-			args[k] = val.String()
-		default:
-			if b, err := json.Marshal(v); err == nil {
-				args[k] = string(b)
-			}
-		}
-	}
-	return args
 }
 
 // stripQwenFunctionBlocks removes all <function=…>…</function> blocks from s.
