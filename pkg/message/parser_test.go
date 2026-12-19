@@ -239,6 +239,48 @@ func TestParseToolCalls_FloatPrecision(t *testing.T) {
 	}
 }
 
+func TestParseToolCalls_ExactJSONNumbers(t *testing.T) {
+	const args = `{"id":9007199254740993,"ids":[-9007199254740993,9223372036854775807]}`
+	const call = `{"name":"lookup","arguments":` + args + `}`
+	for _, tt := range []struct {
+		name, response string
+	}{
+		{"standard", "<tool_call>" + call + "</tool_call>"},
+		{"inline", "First " + call + " then reply."},
+		{"Qwen", "<function=lookup>" + args + "</function>"},
+		{"GPT", ".lookup <|message|>" + args},
+		{"Mistral", "[TOOL_CALLS]lookup[ARGS]" + args},
+		{"LFM", "<|tool_call_start|>[" + call + "]<|tool_call_end|>"},
+		{"Olala", "<toolcalls><call><name>lookup</name><arguments>" + args + "</arguments></call></toolcalls>"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := ParseToolCalls(tt.response)
+			if len(calls) != 1 || calls[0].Function.Name != "lookup" {
+				t.Fatalf("expected one lookup call, got %+v", calls)
+			}
+			got := calls[0].Function.Arguments
+			if got["id"] != "9007199254740993" || got["ids"] != "[-9007199254740993,9223372036854775807]" {
+				t.Errorf("parsed arguments lost precision: %v", got)
+			}
+		})
+	}
+}
+
+func TestParseToolCalls_JSONNumberRepair(t *testing.T) {
+	response := `<tool_call>{"name":"scale","args":{"factor":1.234567890123456789e-8</tool_call>`
+	calls := ParseToolCalls(response)
+	if len(calls) != 1 || calls[0].Function.Arguments["factor"] != "1.234567890123456789e-8" {
+		t.Fatalf("unexpected repaired call: %+v", calls)
+	}
+}
+
+func TestParseToolCalls_TrailingJSONValue(t *testing.T) {
+	response := `<tool_call>{"name":"scale","arguments":{"factor":2}}{}</tool_call>`
+	if calls := ParseToolCalls(response); len(calls) != 0 {
+		t.Fatalf("expected no calls, got %+v", calls)
+	}
+}
+
 // ---- StripMarkup ----
 
 func TestStripMarkup_ToolCallBlock(t *testing.T) {

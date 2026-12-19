@@ -2,7 +2,6 @@ package message
 
 import (
 	"encoding/json"
-	"strconv"
 	"strings"
 )
 
@@ -260,30 +259,7 @@ func parseMistralToolCalls(content string) []ToolCall {
 		}
 
 		argsJSON := strings.TrimSpace(sp.argsJSON)
-		var rawArgs map[string]any
-		args := make(map[string]string)
-		err := json.Unmarshal([]byte(argsJSON), &rawArgs)
-		if err != nil {
-			if repaired := repairJSON(argsJSON); repaired != argsJSON {
-				err = json.Unmarshal([]byte(repaired), &rawArgs)
-			}
-		}
-		if err == nil {
-			for k, v := range rawArgs {
-				switch val := v.(type) {
-				case string:
-					args[k] = val
-				case float64:
-					args[k] = strconv.FormatFloat(val, 'f', -1, 64)
-				case bool:
-					args[k] = strconv.FormatBool(val)
-				default:
-					if b, err := json.Marshal(v); err == nil {
-						args[k] = string(b)
-					}
-				}
-			}
-		}
+		args := unmarshalJSONArgs(json.RawMessage(argsJSON))
 
 		calls = append(calls, ToolCall{
 			Type: "function",

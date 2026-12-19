@@ -15,6 +15,7 @@
 // [ParseToolCalls] parses tool calls from a raw model response string,
 // automatically detecting the grammar used. All argument values are
 // normalised to strings in the returned [ToolCall] slice.
+// JSON numbers keep their original digits and exponent notation.
 //
 // [DetectFormat] identifies which grammar a piece of content uses and
 // returns the corresponding [Format] constant. The following formats are

@@ -1,8 +1,8 @@
 package message
 
 import (
+	"bytes"
 	"encoding/json"
-	"strconv"
 	"strings"
 )
 
@@ -313,37 +313,13 @@ func parseStandardToolCallBlock(content string) []ToolCall {
 		// Args is an alias used by some models (e.g. Gemma4) instead of Arguments.
 		Args map[string]interface{} `json:"args"`
 	}
-	// Some models (e.g. Qwen fine-tunes) emit truncated JSON that is
-	// missing one or more closing braces. Attempt to repair it before
-	// giving up on the unmarshal.
-	if err := json.Unmarshal([]byte(content), &parsed); err != nil {
-		if repaired := repairJSON(content); repaired != content {
-			_ = json.Unmarshal([]byte(repaired), &parsed)
-		}
-	}
+	decodeToolJSON([]byte(content), &parsed)
 	if parsed.Name != "" {
 		argsMap := parsed.Arguments
 		if argsMap == nil {
 			argsMap = parsed.Args
 		}
-		argsMap = flattenNestedArguments(argsMap)
-		args := make(map[string]string)
-		for k, v := range argsMap {
-			switch val := v.(type) {
-			case string:
-				args[k] = val
-			case float64:
-				args[k] = strconv.FormatFloat(val, 'f', -1, 64)
-			case int:
-				args[k] = strconv.Itoa(val)
-			case json.Number:
-				args[k] = val.String()
-			default:
-				if b, err := json.Marshal(v); err == nil {
-					args[k] = string(b)
-				}
-			}
-		}
+		args := stringifyToolArgs(flattenNestedArguments(argsMap))
 		return []ToolCall{{
 			Type: "function",
 			Function: ToolFunction{
@@ -382,23 +358,34 @@ func parseOneStandardToolCall(content string) *ToolCall {
 	return nil
 }
 
-// unmarshalJSONArgs parses a JSON object and returns all values as strings.
-// Handles string, float64, int, and json.Number values; other types are
-// JSON-marshalled to their string representation.
-func unmarshalJSONArgs(raw json.RawMessage) map[string]string {
-	args := make(map[string]string)
-	var m map[string]interface{}
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return args
+// Decode one JSON value, preserving numbers even inside nested arguments.
+func decodeToolJSON(data []byte, dst any) bool {
+	// A Decoder alone accepts a valid prefix followed by trailing data.
+	if !json.Valid(data) {
+		data = []byte(repairJSON(string(data)))
+		if !json.Valid(data) {
+			return false
+		}
 	}
-	for k, v := range m {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	return dec.Decode(dst) == nil
+}
+
+func unmarshalJSONArgs(raw json.RawMessage) map[string]string {
+	var values map[string]any
+	if !decodeToolJSON(raw, &values) {
+		return map[string]string{}
+	}
+	return stringifyToolArgs(values)
+}
+
+func stringifyToolArgs(values map[string]any) map[string]string {
+	args := make(map[string]string, len(values))
+	for k, v := range values {
 		switch val := v.(type) {
 		case string:
 			args[k] = val
-		case float64:
-			args[k] = strconv.FormatFloat(val, 'f', -1, 64)
-		case int:
-			args[k] = strconv.Itoa(val)
 		case json.Number:
 			args[k] = val.String()
 		default:
