@@ -57,6 +57,8 @@ func Load(path string) error {
 		return err
 	}
 
+	loadExtFuncs(lib)
+
 	if err := loadVocabFuncs(lib); err != nil {
 		return err
 	}
