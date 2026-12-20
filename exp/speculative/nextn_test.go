@@ -70,7 +70,7 @@ func TestGetEmbeddingsNextN(t *testing.T) {
 		t.Fatalf("Decode failed: %v", err)
 	}
 
-	nEmbd := int(llama.ModelNEmbd(model))
+	nEmbd := int(llama.ModelNEmbdNextN(model))
 
 	embd := GetEmbeddingsNextN(ctx, len(tokens), nEmbd)
 	if embd == nil {

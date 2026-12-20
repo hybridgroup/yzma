@@ -185,6 +185,26 @@ func TestModelNEmbdOut(t *testing.T) {
 	t.Logf("ModelNEmbdOut returned: %d", nEmbdOut)
 }
 
+func TestModelNEmbdNextN(t *testing.T) {
+	modelFile := testModelFileName(t)
+
+	testSetup(t)
+	defer testCleanup(t)
+
+	model, err := ModelLoadFromFile(modelFile, ModelDefaultParams())
+	if err != nil {
+		t.Fatalf("ModelLoadFromFile failed: %v", err)
+	}
+	defer ModelFree(model)
+
+	if got, want := ModelNEmbdNextN(model), ModelNEmbdOut(model); got != want {
+		t.Fatalf("ModelNEmbdNextN = %d, want %d", got, want)
+	}
+	if ModelNEmbdNextN(0) != 0 {
+		t.Fatal("ModelNEmbdNextN(0) should return 0")
+	}
+}
+
 func TestModelNLayer(t *testing.T) {
 	modelFile := testModelFileName(t)
 

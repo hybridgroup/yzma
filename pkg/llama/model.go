@@ -89,6 +89,9 @@ var (
 	// LLAMA_API int32_t llama_model_n_embd_out(const struct llama_model * model);
 	modelNEmbdOutFunc ffi.Fun
 
+	// LLAMA_API int32_t llama_model_n_embd_nextn (const struct llama_model * model);
+	modelNEmbdNextNFunc ffi.Fun
+
 	// LLAMA_API int32_t llama_model_n_layer    (const struct llama_model * model);
 	modelNLayerFunc ffi.Fun
 
@@ -258,6 +261,10 @@ func loadModelFuncs(lib loader.Lib) error {
 
 	if modelNEmbdOutFunc, err = lib.Prep("llama_model_n_embd_out", &ffi.TypeSint32, &ffi.TypePointer); err != nil {
 		return loadError("llama_model_n_embd_out", err)
+	}
+
+	if modelNEmbdNextNFunc, err = lib.Prep("llama_model_n_embd_nextn", &ffi.TypeSint32, &ffi.TypePointer); err != nil {
+		return loadError("llama_model_n_embd_nextn", err)
 	}
 
 	if modelNLayerFunc, err = lib.Prep("llama_model_n_layer", &ffi.TypeSint32, &ffi.TypePointer); err != nil {
@@ -580,6 +587,17 @@ func ModelNEmbdOut(model Model) int32 {
 	}
 	var result ffi.Arg
 	modelNEmbdOutFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&model))
+	return int32(result)
+}
+
+// ModelNEmbdNextN returns the row width of the NextN hidden state of the Model.
+// It can be wider than [ModelNEmbdOut], for example on models with hyper-connections.
+func ModelNEmbdNextN(model Model) int32 {
+	if model == 0 {
+		return 0
+	}
+	var result ffi.Arg
+	modelNEmbdNextNFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&model))
 	return int32(result)
 }
 
