@@ -415,7 +415,7 @@ func TestTextAfterToolCalls_GemmaQuotedBraces(t *testing.T) {
 		},
 		{
 			name:  "call_marker_in_last_argument_without_tail",
-			input: `call:first{x:1} call:save{text:<|>Phone call: Friday<|>}`,
+			input: `call:first{x:1} call:save{text:<|"|>A call: block ends with }<|"|>}`,
 			want:  "",
 		},
 		{
