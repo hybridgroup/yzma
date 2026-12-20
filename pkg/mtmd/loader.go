@@ -44,6 +44,10 @@ func Load(path string) error {
 		return err
 	}
 
+	if err := loadBatchTransferFuncs(lib); err != nil {
+		return err
+	}
+
 	if err := loadCapabilityFuncs(lib); err != nil {
 		return err
 	}
