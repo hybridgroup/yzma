@@ -72,6 +72,17 @@ func releaseHasOpenVINO(assets map[string]bool) bool {
 	return false
 }
 
+// releaseHasLinuxROCm reports whether a release publishes a Linux ROCm asset.
+// llama.cpp paused its Ubuntu ROCm builds after b13372.
+func releaseHasLinuxROCm(assets map[string]bool) bool {
+	for name := range assets {
+		if strings.Contains(name, "-bin-ubuntu-rocm-") {
+			return true
+		}
+	}
+	return false
+}
+
 // releaseHasMacOSX64 reports whether a release publishes a macOS x64 asset.
 // llama.cpp stopped publishing one at b13190.
 func releaseHasMacOSX64(tag string, assets map[string]bool) bool {
@@ -110,7 +121,6 @@ func TestDefaultResolverMatchesRelease(t *testing.T) {
 	targets := []Target{
 		{Arch: AMD64, OS: Linux, Processor: CPU},
 		{Arch: AMD64, OS: Linux, Processor: Vulkan},
-		{Arch: AMD64, OS: Linux, Processor: ROCm},
 		{Arch: AMD64, OS: Trixie, Processor: CPU},
 		{Arch: AMD64, OS: Trixie, Processor: Vulkan},
 		{Arch: ARM64, OS: Darwin, Processor: Metal},
@@ -120,6 +130,9 @@ func TestDefaultResolverMatchesRelease(t *testing.T) {
 		{Arch: AMD64, OS: Windows, Processor: CUDA},
 		{Arch: AMD64, OS: Windows, Processor: Vulkan},
 		{Arch: AMD64, OS: Windows, Processor: ROCm},
+	}
+	if releaseHasLinuxROCm(assets) {
+		targets = append(targets, Target{Arch: AMD64, OS: Linux, Processor: ROCm})
 	}
 	if releaseHasOpenVINO(assets) {
 		targets = append(targets,
@@ -210,6 +223,9 @@ func TestDigestManifestCoversResolvedAssets(t *testing.T) {
 			for _, processor := range processors {
 				candidate := target
 				candidate.Arch, candidate.OS, candidate.Processor = arch, os, processor
+				if os == Linux && processor == ROCm && !releaseHasLinuxROCm(assets) {
+					continue
+				}
 
 				urls, err := DefaultResolver.Resolve(candidate)
 				if err != nil {

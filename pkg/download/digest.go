@@ -189,6 +189,78 @@ func (m *manifest) assetFor(url string) (manifestAsset, bool) {
 	return asset, ok
 }
 
+// assetOrBuilderCopy returns the asset for url with its digest. When the release does
+// not publish an upstream asset, a llama-cpp-builder copy takes its place.
+func (m *manifest) assetOrBuilderCopy(url string) Asset {
+	if copyURL, digest, ok := m.builderCopy(url); ok {
+		return Asset{URL: copyURL, SHA256: digest}
+	}
+	return Asset{URL: url, SHA256: m.digestFor(url)}
+}
+
+// unavailable reports whether the manifest in body shows that the release of url does
+// not publish it. Install asks only after a 404, so an asset the manifest missed while
+// it was uploading still installs.
+func unavailable(body []byte, url string) bool {
+	if len(body) == 0 {
+		return false
+	}
+	m, err := parseManifest(body, "", "")
+	if err != nil {
+		return false
+	}
+	return m.lacks(url)
+}
+
+// lacks reports whether the manifest lists the release of an asset URL but not the
+// asset, so that release does not publish it.
+func (m *manifest) lacks(url string) bool {
+	parts := assetURLPattern.FindStringSubmatch(url)
+	if parts == nil {
+		return false
+	}
+
+	source, ok := m.Sources[parts[1]]
+	if !ok || source.Tag != parts[2] {
+		return false
+	}
+
+	_, ok = source.Assets[parts[3]]
+	return !ok
+}
+
+const (
+	upstreamRepo = "ggml-org/llama.cpp"
+	builderRepo  = "hybridgroup/llama-cpp-builder"
+)
+
+// builderCopy finds a llama-cpp-builder asset with the name of an upstream asset that
+// the manifest does not list. It returns the URL of the copy and its digest.
+func (m *manifest) builderCopy(url string) (string, string, bool) {
+	parts := assetURLPattern.FindStringSubmatch(url)
+	if parts == nil || parts[1] != upstreamRepo || !m.lacks(url) {
+		return "", "", false
+	}
+
+	builder, ok := m.Sources[builderRepo]
+	if !ok || builder.Tag == "" {
+		return "", "", false
+	}
+
+	name, found := strings.CutPrefix(parts[3], "llama-"+parts[2]+"-")
+	if !found {
+		return "", "", false
+	}
+	name = "llama-" + builder.Tag + "-" + name
+
+	asset, ok := builder.Assets[name]
+	if !ok || asset.SHA256 == "" {
+		return "", "", false
+	}
+
+	return fmt.Sprintf("https://github.com/%s/releases/download/%s/%s", builderRepo, builder.Tag, name), asset.SHA256, true
+}
+
 // maxManifestSize is the largest digest manifest that fetchManifest reads. A release
 // lists about twenty assets, so this is plenty.
 const maxManifestSize = 8 << 20

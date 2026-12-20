@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -106,7 +107,7 @@ func (r defaultResolver) resolveAssets(ctx context.Context, target Target) ([]As
 	}
 
 	for i := range assets {
-		assets[i].SHA256 = m.digestFor(assets[i].URL)
+		assets[i] = m.assetOrBuilderCopy(assets[i].URL)
 	}
 
 	return assets, body, nil
@@ -666,6 +667,10 @@ func installAssets(ctx context.Context, target Target, dest string, progress get
 		}
 
 		if err := getFunc(ctx, asset, dest, progress); err != nil {
+			if errors.Is(err, ErrFileNotFound) && unavailable(manifestBody, asset.URL) {
+				return nil, nil, fmt.Errorf("%w: llama.cpp %s does not publish %s for %s %s %s, choose another version or processor",
+					ErrAssetUnavailable, target.Version, path.Base(asset.URL), target.OS, target.Arch, target.Processor)
+			}
 			return nil, nil, err
 		}
 	}
@@ -726,11 +731,10 @@ func pinnedAssets(ctx context.Context, target Target, resolver Resolver) ([]Asse
 
 	assets := make([]Asset, len(urls))
 	for i, url := range urls {
-		digest := m.digestFor(url)
-		if digest == "" {
+		assets[i] = m.assetOrBuilderCopy(url)
+		if assets[i].SHA256 == "" {
 			return nil, nil, fmt.Errorf("%w: %s is not in the pinned digests of %s", ErrDigestMissing, url, target.Version)
 		}
-		assets[i] = Asset{URL: url, SHA256: digest}
 	}
 
 	return assets, body, nil
