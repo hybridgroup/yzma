@@ -26,6 +26,7 @@ var (
 	ErrFileNotFound      = errors.New("could not download file: the requested llama.cpp version may still be building for your platform.")
 	ErrUnsafeArchive     = errors.New("unsafe archive")
 	ErrUnsupportedTarget = errors.New("no precompiled binaries for this target")
+	ErrAssetUnavailable  = errors.New("release has no build for this target")
 )
 
 var (
