@@ -150,6 +150,40 @@ func parseGemmaToolCalls(response string) []ToolCall {
 	return calls
 }
 
+// lastGemmaToolCallEnd skips each complete block so a literal call: in
+// an argument cannot start another call.
+func lastGemmaToolCallEnd(s string) int {
+	lastEnd := -1
+	rest := s
+	for {
+		_, after, ok := strings.Cut(rest, "call:")
+		if !ok {
+			break
+		}
+		start := strings.IndexByte(after, '{')
+		if start < 0 {
+			break
+		}
+		args := after[start:]
+		end := findGemmaBraceEnd(args)
+		if end < 0 {
+			end = findPlainBraceEnd(args)
+		}
+		if end < 0 {
+			// Try the final marker once if an earlier call was truncated.
+			idx := strings.LastIndex(args, "call:")
+			if idx < 0 {
+				break
+			}
+			rest = args[idx:]
+			continue
+		}
+		rest = args[end+1:]
+		lastEnd = len(s) - len(rest)
+	}
+	return lastEnd
+}
+
 // stripGemmaCallBlocks removes all call:funcname{...} blocks from s,
 // leaving only the non-tool-call text content.
 func stripGemmaCallBlocks(s string) string {

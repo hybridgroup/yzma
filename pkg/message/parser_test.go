@@ -404,6 +404,31 @@ func TestTextAfterToolCalls_GemmaQuotedBraces(t *testing.T) {
 		want  string
 	}{
 		{
+			name:  "call_marker_in_json_string",
+			input: `Planning... call:save{text:"Phone call: Friday"} Done.`,
+			want:  "Done.",
+		},
+		{
+			name:  "call_example_in_gemma_string",
+			input: `call:save{text:<|"|>Try call:read{id:4}<|"|>}Done.`,
+			want:  "Done.",
+		},
+		{
+			name:  "call_marker_in_last_argument_without_tail",
+			input: `call:first{x:1} call:save{text:<|>Phone call: Friday<|>}`,
+			want:  "",
+		},
+		{
+			name:  "call_marker_in_trailing_text",
+			input: `call:save{text:"hello"} Next call: Friday.`,
+			want:  "Next call: Friday.",
+		},
+		{
+			name:  "complete_call_after_unclosed_call",
+			input: `call:first{x:1 call:second{y:2}Done.`,
+			want:  "Done.",
+		},
+		{
 			name:  "gemma_pipe_quote_unbalanced_brace",
 			input: `Thinking... call:write{text:<|"|>close } brace<|"|>}Hello there!`,
 			want:  "Hello there!",

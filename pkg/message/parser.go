@@ -675,25 +675,9 @@ func TextAfterToolCalls(s string) string {
 		lastLen = 0
 	}
 
-	// Also handle Gemma4 call:func{...} blocks — find the closing "}" of the
-	// last call: block, respecting Gemma and JSON quoted strings. If quote-aware
-	// matching fails (for example, due to an unclosed stray quote), fall back
-	// to plain brace depth counting so trailing text is still preserved.
-	if idx := strings.LastIndex(s, "call:"); idx >= 0 {
-		if braceStart := strings.Index(s[idx:], "{"); braceStart >= 0 {
-			abs := idx + braceStart
-			braceEnd := findGemmaBraceEnd(s[abs:])
-			if braceEnd < 0 {
-				braceEnd = findPlainBraceEnd(s[abs:])
-			}
-			if braceEnd >= 0 {
-				end := abs + braceEnd + 1
-				if end > lastEnd+lastLen {
-					lastEnd = abs + braceEnd
-					lastLen = 1
-				}
-			}
-		}
+	if end := lastGemmaToolCallEnd(s); end > lastEnd+lastLen {
+		lastEnd = end
+		lastLen = 0
 	}
 
 	if lastEnd < 0 {
