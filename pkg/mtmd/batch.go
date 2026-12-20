@@ -139,7 +139,7 @@ func BatchEncode(batch Batch) error {
 //
 //	llama.ModelNEmbdInp(model) * int32(InputChunkGetNTokens(chunk))
 //
-// The returned slice is valid until the next encode call or BatchFree.
+// The returned slice is valid until the batch is changed by BatchAddChunk, BatchEncode or BatchClear, or freed.
 func BatchGetOutputEmbd(batch Batch, chunk InputChunk, embedSize int32) ([]float32, error) {
 	if batch == 0 {
 		return nil, errors.New("invalid batch handle")
