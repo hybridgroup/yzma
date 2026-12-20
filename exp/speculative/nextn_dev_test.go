@@ -37,6 +37,9 @@ func TestRowCount(t *testing.T) {
 		{6, 4, 0, false},
 		{4, 0, 0, false},
 		{4, -1, 0, false},
+		// a NextN row of hc * n_embd floats, with hc 4 and n_embd 4
+		{16, 16, 1, true},
+		{4, 16, 0, false},
 	}
 	for _, tt := range tests {
 		got, ok := rowCount(tt.n, tt.nEmbd)
@@ -89,7 +92,7 @@ func TestNextNDevRows(t *testing.T) {
 	}
 	defer SetEmbeddingsNextNDev(ctx, false)
 
-	nEmbd := int(llama.ModelNEmbdOut(model))
+	nEmbd := int(llama.ModelNEmbdNextN(model))
 	nRows := int64(llama.NBatch(ctx) + llama.NSeqMax(ctx))
 
 	// Scratch rows start at n_batch. Use two of them at a nonzero offset.

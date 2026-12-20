@@ -24,7 +24,7 @@ func SetEmbeddingsNextN(ctx llama.Context, value, masked bool) {
 
 // GetEmbeddingsNextN returns the NextN hidden states from the last decode.
 // nRows is the number of rows the caller expects, usually Batch.NTokens.
-// nEmbd is the embedding width from [llama.ModelNEmbd].
+// nEmbd is the row width from [llama.ModelNEmbdNextN].
 //
 // It returns nil when the library does not export the function, or when no
 // hidden states are available. This usually means SetEmbeddingsNextN was not
@@ -48,7 +48,7 @@ func GetEmbeddingsNextN(ctx llama.Context, nRows, nEmbd int) []float32 {
 }
 
 // GetEmbeddingsNextNIth returns the NextN hidden state row for the ith output
-// of the last decode. nEmbd is the embedding width from [llama.ModelNEmbd].
+// of the last decode. nEmbd is the row width from [llama.ModelNEmbdNextN].
 //
 // On a masked context, i goes through the output ids table, so it must match a
 // batch position that has the logits flag set. On an unmasked context, i is the

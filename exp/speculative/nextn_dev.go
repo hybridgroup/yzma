@@ -12,7 +12,7 @@ import (
 // rows to a device buffer instead of host memory. Call [SetEmbeddingsNextN]
 // with masked false first.
 //
-// The buffer has n_batch + n_seq_max rows of [llama.ModelNEmbdOut] floats. Row
+// The buffer has n_batch + n_seq_max rows of [llama.ModelNEmbdNextN] floats. Row
 // r below n_batch is batch position r of the last decode. Row n_batch + s is
 // free for the caller, for example for sequence s.
 //
@@ -30,7 +30,7 @@ func SetEmbeddingsNextNDev(ctx llama.Context, value bool) bool {
 }
 
 // GetEmbeddingsNextNRows copies device rows starting at row0 into out. nEmbd
-// is the row width, [llama.ModelNEmbdOut]. The number of rows is len(out)/nEmbd.
+// is the row width, [llama.ModelNEmbdNextN]. The number of rows is len(out)/nEmbd.
 //
 // The copy waits for the last decode. It returns false when out is not a whole
 // number of rows, the rows are out of range, no device buffer is in use, or the
@@ -54,7 +54,7 @@ func GetEmbeddingsNextNRows(ctx llama.Context, row0 int64, nEmbd int, out []floa
 }
 
 // SetEmbeddingsNextNRows copies data into the device rows starting at row0.
-// nEmbd is the row width, [llama.ModelNEmbdOut]. The number of rows is
+// nEmbd is the row width, [llama.ModelNEmbdNextN]. The number of rows is
 // len(data)/nEmbd. llama.cpp does not keep data after the call.
 //
 // It returns false in the same cases as [GetEmbeddingsNextNRows].
