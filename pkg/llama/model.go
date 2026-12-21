@@ -37,6 +37,12 @@ var ErrModelNoDecisionLabel = errors.New("llama_model_decision_label not found i
 // ErrModelNoMetaArr means the llama.cpp library does not export llama_model_meta_arr_n and llama_model_meta_arr_str.
 var ErrModelNoMetaArr = errors.New("llama_model_meta_arr_n not found in library")
 
+// ErrModelNoNDevices means the library does not export llama_model_n_devices.
+var ErrModelNoNDevices = errors.New("llama_model_n_devices not found in library")
+
+// ErrModelNoGetDevice means the library does not export llama_model_get_device.
+var ErrModelNoGetDevice = errors.New("llama_model_get_device not found in library")
+
 // ErrModelNoNLayerSWA means the llama.cpp library does not export llama_model_n_layer_swa.
 var ErrModelNoNLayerSWA = errors.New("llama_model_n_layer_swa not found in library")
 
@@ -118,6 +124,14 @@ var (
 
 	// LLAMA_API int32_t llama_model_n_swa      (const struct llama_model * model);
 	modelNSWAFunc ffi.Fun
+
+	// LLAMA_API int32_t llama_model_n_devices(const struct llama_model * model);
+	modelNDevicesFunc ffi.Fun
+	hasModelNDevices  bool
+
+	// LLAMA_API ggml_backend_dev_t llama_model_get_device(const struct llama_model * model, int i);
+	modelGetDeviceFunc ffi.Fun
+	hasModelGetDevice  bool
 
 	// LLAMA_API int32_t llama_model_n_layer_swa(const struct llama_model * model);
 	modelNLayerSWAFunc ffi.Fun
@@ -302,6 +316,20 @@ func loadModelFuncs(lib loader.Lib) error {
 	if modelNSWAFunc, err = lib.Prep("llama_model_n_swa", &ffi.TypeSint32, &ffi.TypePointer); err != nil {
 		return loadError("llama_model_n_swa", err)
 	}
+
+	modelNDevicesFunc = ffi.Fun{}
+	hasModelNDevices = prepStaging(lib, &modelNDevicesFunc, []string{
+		"llama_model_n_devices",
+		"_Z21llama_model_n_devicesPK11llama_model",
+		"?llama_model_n_devices@@YAHPEBUllama_model@@@Z",
+	}, &ffi.TypeSint32, &ffi.TypePointer)
+
+	modelGetDeviceFunc = ffi.Fun{}
+	hasModelGetDevice = prepStaging(lib, &modelGetDeviceFunc, []string{
+		"llama_model_get_device",
+		"_Z22llama_model_get_devicePK11llama_modeli",
+		"?llama_model_get_device@@YAPEAUggml_backend_device@@PEBUllama_model@@H@Z",
+	}, &ffi.TypePointer, &ffi.TypePointer, &ffi.TypeSint32)
 
 	// Older libraries do not have llama_model_n_layer_swa, so it is optional.
 	modelNLayerSWAFunc = ffi.Fun{}
@@ -699,6 +727,34 @@ func ModelNSWA(model Model) int32 {
 	modelNSWAFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&model))
 
 	return int32(result)
+}
+
+// ModelNDevices returns the number of devices selected for model.
+// A missing function returns ErrModelNoNDevices, distinct from a count of zero.
+func ModelNDevices(model Model) (int32, error) {
+	if !hasModelNDevices {
+		return 0, ErrModelNoNDevices
+	}
+	if model == 0 {
+		return 0, errors.New("invalid model")
+	}
+	var result ffi.Arg
+	modelNDevicesFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&model))
+	return int32(result), nil
+}
+
+// ModelGetDevice returns the device selected for model at index i, or zero if i is out of range.
+// A missing function returns ErrModelNoGetDevice.
+func ModelGetDevice(model Model, i int32) (GGMLBackendDevice, error) {
+	if !hasModelGetDevice {
+		return 0, ErrModelNoGetDevice
+	}
+	if model == 0 {
+		return 0, errors.New("invalid model")
+	}
+	var device GGMLBackendDevice
+	modelGetDeviceFunc.Call(unsafe.Pointer(&device), unsafe.Pointer(&model), &i)
+	return device, nil
 }
 
 // ModelNLayerSWA returns the number of effective sliding-window attention (SWA) layers
