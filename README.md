@@ -269,6 +269,14 @@ Here are some of the known compatible versions for the nightly builds of `llama.
 | b12921 - b13171  | v1.35.0   |
 | b13263+  | v1.36.0+   |
 
+### Checking the installed version of `llama.cpp`
+
+If you installed the library with `yzma install` or `download.Install`, you can check its release tag before calling `llama.Load`. Call `download.ReadInstallRecord(libPath)` and, if it succeeds, read the `Tag` field.
+
+For example, the nightly build `b13550` can return `1.2.0-dev` from `llama.Version()`. The installer records `b13550`, which is the value to pass to `download.VersionIsValid`.
+
+After updating the library, start a new process to load it. On macOS, calling `llama.Close()` can unload backends that `llama.Load()` and `llama.Init()` cannot restore in the same process.
+
 ## Benchmarks
 
 `yzma` is fast because it calls `llama.cpp` in the same process. No external servers needed!

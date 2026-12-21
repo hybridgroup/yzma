@@ -270,6 +270,7 @@ func PrintSystemInfo() string {
 }
 
 // Version returns the version of the loaded llama.cpp library.
+// This string can differ from the release tag recorded by the installer.
 func Version() string {
 	var result *byte
 	versionFunc.Call(unsafe.Pointer(&result))

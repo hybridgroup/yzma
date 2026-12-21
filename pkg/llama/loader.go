@@ -106,6 +106,7 @@ func Init() error {
 }
 
 // Close frees resources used by llama.cpp and unloads any dynamically loaded backends.
+// Call it at shutdown. Backends linked into libggml may not load again in the same process.
 func Close() {
 	BackendFree()
 
