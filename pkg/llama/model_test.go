@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"unsafe"
@@ -290,6 +291,72 @@ func TestModelNSWA(t *testing.T) {
 	if nSWA < 0 {
 		t.Fatal("ModelNSWA returned an invalid value")
 	}
+}
+
+func TestModelDevicesAvailability(t *testing.T) {
+	prevCount, prevGet := hasModelNDevices, hasModelGetDevice
+	defer func() { hasModelNDevices, hasModelGetDevice = prevCount, prevGet }()
+
+	hasModelNDevices, hasModelGetDevice = false, false
+	if n, err := ModelNDevices(0); n != 0 || !errors.Is(err, ErrModelNoNDevices) {
+		t.Fatalf("ModelNDevices without the symbol returned (%d, %v)", n, err)
+	}
+	if dev, err := ModelGetDevice(0, 0); dev != 0 || !errors.Is(err, ErrModelNoGetDevice) {
+		t.Fatalf("ModelGetDevice without the symbol returned (%v, %v)", dev, err)
+	}
+
+	hasModelNDevices, hasModelGetDevice = true, true
+	if _, err := ModelNDevices(0); err == nil {
+		t.Error("ModelNDevices accepted a nil model")
+	}
+	if _, err := ModelGetDevice(0, 0); err == nil {
+		t.Error("ModelGetDevice accepted a nil model")
+	}
+}
+
+func TestModelDevices(t *testing.T) {
+	modelFile := testModelFileName(t)
+	testSetup(t)
+	defer testCleanup(t)
+
+	if !hasModelNDevices || !hasModelGetDevice {
+		t.Skip("model device functions not found in library")
+	}
+
+	cpu := GGMLBackendDeviceByType(GGMLBackendDeviceTypeCPU)
+	if cpu == 0 {
+		t.Fatal("no CPU device")
+	}
+	check := func(t *testing.T, devices []GGMLBackendDevice) {
+		t.Helper()
+		params := ModelDefaultParams()
+		params.NGpuLayers = 0
+		if err := params.SetDevices(devices); err != nil {
+			t.Fatal(err)
+		}
+		model, err := ModelLoadFromFile(modelFile, params)
+		runtime.KeepAlive(devices)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ModelFree(model)
+
+		n, err := ModelNDevices(model)
+		if want := int32(len(devices) - 1); err != nil || n != want {
+			t.Fatalf("ModelNDevices returned (%d, %v), want %d", n, err, want)
+		}
+		if dev, err := ModelGetDevice(model, -1); dev != 0 || err != nil {
+			t.Errorf("ModelGetDevice(-1) returned (%v, %v)", dev, err)
+		}
+		// The terminating zero also checks the first out of range index.
+		for i, want := range devices {
+			if got, err := ModelGetDevice(model, int32(i)); err != nil || got != want {
+				t.Errorf("ModelGetDevice(%d) returned (%v, %v), want %v", i, got, err, want)
+			}
+		}
+	}
+	check(t, []GGMLBackendDevice{0})
+	check(t, []GGMLBackendDevice{cpu, 0})
 }
 
 func TestModelNLayerSWAAvailability(t *testing.T) {
