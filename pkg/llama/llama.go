@@ -407,6 +407,7 @@ type ContextParams struct {
 	TypeV              GGMLType           // data type for V cache
 	MoeCacheSize       uint64             // device cache in bytes for the experts kept in host memory, 0 = disabled [EXPERIMENTAL]
 	MoeCacheCpuShare   float32            // share of the MoE cache misses computed on the CPU, 0 = all uploaded [EXPERIMENTAL]
+	KvOffloadDir       *byte              // directory for a mapped file with the K/V of sparse attention layers, nil = off [EXPERIMENTAL]
 	AbortCallback      uintptr            // abort callback
 	AbortCallbackData  uintptr            // user data for abort callback
 	Embeddings         uint8              // whether to compute and return embeddings (bool as uint8)
