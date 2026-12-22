@@ -50,6 +50,7 @@ type progressFunc func(src string, currentSize int64, totalSize int64, mibPerSec
 
 type progressReader struct {
 	src          string
+	initialSize  int64
 	currentSize  int64
 	totalSize    int64
 	lastReported int64
@@ -65,6 +66,7 @@ func (pr *progressReader) TrackProgress(src string, currentSize, totalSize int64
 
 	return &progressReader{
 		src:          src,
+		initialSize:  currentSize,
 		currentSize:  currentSize,
 		totalSize:    totalSize,
 		lastReported: currentSize,
@@ -105,5 +107,5 @@ func (pr *progressReader) mibPerSec() float64 {
 		return 0
 	}
 
-	return float64(pr.currentSize) / mib / elapsed
+	return float64(pr.currentSize-pr.initialSize) / mib / elapsed
 }

@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 func TestDefaultProgressTrackerUnknownAndOutOfRangeSizes(t *testing.T) {
@@ -80,4 +82,31 @@ func TestDefaultProgressTrackerConcurrentDownloads(t *testing.T) {
 			t.Fatalf("content %d = %q", i, got)
 		}
 	}
+}
+
+func TestResumedDownloadRate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var current, total int64
+		var rate float64
+		tracker := &progressReader{progress: func(_ string, size, length int64, speed float64, _ bool) {
+			current, total, rate = size, length, speed
+		}}
+
+		body := io.NopCloser(bytes.NewReader(make([]byte, mib)))
+		stream := tracker.TrackProgress("model.gguf", 3*mib, 4*mib, body)
+		time.Sleep(time.Second)
+		if _, err := io.Copy(io.Discard, stream); err != nil {
+			t.Fatal(err)
+		}
+		if err := stream.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		if current != 4*mib || total != 4*mib {
+			t.Fatalf("progress = %d/%d bytes, want %d/%d", current, total, 4*mib, 4*mib)
+		}
+		if rate != 1 {
+			t.Fatalf("rate = %g MiB/s, want 1 MiB/s", rate)
+		}
+	})
 }
