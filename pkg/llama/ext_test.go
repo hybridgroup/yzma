@@ -130,3 +130,37 @@ func TestExtInvalidHandles(t *testing.T) {
 		t.Error("SetEmbeddingsLayerInpAttn with zero context returned no error")
 	}
 }
+
+func TestModelNLayerOffloadMissing(t *testing.T) {
+	saved := modelNLayerOffloadExt.ok
+	modelNLayerOffloadExt.ok = false
+	defer func() { modelNLayerOffloadExt.ok = saved }()
+
+	if n, err := ModelNLayerOffload(1); n != 0 || !errors.Is(err, ErrExtNotFound) {
+		t.Errorf("ModelNLayerOffload = %d, %v, want 0, ErrExtNotFound", n, err)
+	}
+}
+
+func TestModelNLayerOffload(t *testing.T) {
+	testSetup(t)
+	defer testCleanup(t)
+
+	if !modelNLayerOffloadExt.ok {
+		t.Skipf("library does not export %s", modelNLayerOffloadExt.name)
+	}
+	if _, err := ModelNLayerOffload(0); !errors.Is(err, errInvalidModel) {
+		t.Errorf("ModelNLayerOffload(0) returned %v, want errInvalidModel", err)
+	}
+
+	model, err := ModelLoadFromFile(testModelFileName(t), ModelDefaultParams())
+	if err != nil {
+		t.Fatalf("ModelLoadFromFile failed: %v", err)
+	}
+	defer ModelFree(model)
+
+	// The dense test model has one set of weights per logical layer.
+	n, err := ModelNLayerOffload(model)
+	if want := uint32(ModelNLayer(model)); err != nil || n != want {
+		t.Errorf("ModelNLayerOffload = %d, %v, want %d, nil", n, err, want)
+	}
+}
