@@ -37,6 +37,9 @@ var (
 	// LLAMA_API size_t llama_model_lazy_size(const struct llama_model * model);
 	modelLazySizeExt extFunc
 
+	// LLAMA_API uint32_t llama_model_n_layer_offload(const struct llama_model * model);
+	modelNLayerOffloadExt extFunc
+
 	// LLAMA_API size_t llama_get_memory_available();
 	getMemoryAvailableExt extFunc
 
@@ -62,6 +65,12 @@ func loadExtFuncs(lib loader.Lib) {
 		"_Z21llama_model_lazy_sizePK11llama_model",
 		"?llama_model_lazy_size@@YA_KPEBUllama_model@@@Z",
 	}, &ffiTypeSize, &ffi.TypePointer)
+
+	modelNLayerOffloadExt.prep(lib, []string{
+		"llama_model_n_layer_offload",
+		"_Z27llama_model_n_layer_offloadPK11llama_model",
+		"?llama_model_n_layer_offload@@YAIPEBUllama_model@@@Z",
+	}, &ffi.TypeUint32, &ffi.TypePointer)
 
 	getMemoryAvailableExt.prep(lib, []string{
 		"llama_get_memory_available",
@@ -116,6 +125,20 @@ func ModelLazySize(model Model) (uint64, error) {
 	var result ffi.Arg
 	modelLazySizeExt.fn.Call(unsafe.Pointer(&result), unsafe.Pointer(&model))
 	return uint64(result), nil
+}
+
+// ModelNLayerOffload returns the number of weight layers considered for placement.
+// This includes NextN layers and excludes the output layer and layers that reuse weights.
+func ModelNLayerOffload(model Model) (uint32, error) {
+	if err := modelNLayerOffloadExt.missing(); err != nil {
+		return 0, err
+	}
+	if model == 0 {
+		return 0, errInvalidModel
+	}
+	var result ffi.Arg
+	modelNLayerOffloadExt.fn.Call(unsafe.Pointer(&result), unsafe.Pointer(&model))
+	return uint32(result), nil
 }
 
 // GetMemoryAvailable returns the RAM the system can give without swapping, under any cgroup limit. It is 0 if unknown.
