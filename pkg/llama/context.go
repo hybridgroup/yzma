@@ -29,6 +29,7 @@ var ffiTypeContextParams = ffi.NewType(
 	&ffi.TypeSint32, &ffi.TypeSint32,
 	&ffi.TypeSint32,
 	&ffi.TypeUint64, &ffi.TypeFloat,
+	&ffi.TypeUint64,
 	&ffi.TypePointer,
 	&ffi.TypePointer, &ffi.TypePointer,
 	&ffi.TypeUint8, &ffi.TypeUint8,
