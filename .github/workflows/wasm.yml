@@ -34,7 +34,7 @@ jobs:
       - name: Install TinyGo
         run: |
           set -e
-          curl -sSL -o tinygo.deb https://github.com/tinygo-org/tinygo/releases/download/v${TINYGO_VERSION}/tinygo_${TINYGO_VERSION}_amd64.deb
+          curl -sSL --fail --retry 3 -o tinygo.deb https://github.com/tinygo-org/tinygo/releases/download/v${TINYGO_VERSION}/tinygo_${TINYGO_VERSION}_amd64.deb
           sudo dpkg -i tinygo.deb
           tinygo version
       - name: Get latest llama.cpp version
