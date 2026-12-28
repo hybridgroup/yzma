@@ -405,6 +405,7 @@ type ContextParams struct {
 	CbEvalUserData     uintptr            // user data for evaluation callback
 	TypeK              GGMLType           // data type for K cache
 	TypeV              GGMLType           // data type for V cache
+	TypeAct            GGMLType           // data type for activations, F32 or BF16 where supported [EXPERIMENTAL]
 	MoeCacheSize       uint64             // device cache in bytes for the experts kept in host memory, 0 = disabled [EXPERIMENTAL]
 	MoeCacheCpuShare   float32            // share of the MoE cache misses computed on the CPU, 0 = all uploaded [EXPERIMENTAL]
 	KvOffloadDir       *byte              // directory for a mapped file with the K/V of sparse attention layers, nil = off [EXPERIMENTAL]
