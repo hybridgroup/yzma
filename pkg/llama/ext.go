@@ -43,6 +43,9 @@ var (
 	// LLAMA_API size_t llama_get_memory_available();
 	getMemoryAvailableExt extFunc
 
+	// LLAMA_API size_t llama_model_moe_cache_host_experts_size(const struct llama_model * model);
+	modelMoECacheHostExpertsSizeExt extFunc
+
 	// LLAMA_API uint32_t llama_model_moe_cache_borrow_n_tokens(const struct llama_model * model, ggml_backend_dev_t dev);
 	modelMoECacheBorrowNTokensExt extFunc
 
@@ -77,6 +80,12 @@ func loadExtFuncs(lib loader.Lib) {
 		"_Z26llama_get_memory_availablev",
 		"?llama_get_memory_available@@YA_KXZ",
 	}, &ffiTypeSize)
+
+	modelMoECacheHostExpertsSizeExt.prep(lib, []string{
+		"llama_model_moe_cache_host_experts_size",
+		"_Z39llama_model_moe_cache_host_experts_sizePK11llama_model",
+		"?llama_model_moe_cache_host_experts_size@@YA_KPEBUllama_model@@@Z",
+	}, &ffiTypeSize, &ffi.TypePointer)
 
 	modelMoECacheBorrowNTokensExt.prep(lib, []string{
 		"llama_model_moe_cache_borrow_n_tokens",
@@ -148,6 +157,20 @@ func GetMemoryAvailable() (uint64, error) {
 	}
 	var result ffi.Arg
 	getMemoryAvailableExt.fn.Call(unsafe.Pointer(&result))
+	return uint64(result), nil
+}
+
+// ModelMoECacheHostExpertsSize returns the bytes of experts in CPU memory that a MoE cache of the model could cache.
+// It is 0 if no layer assigned to a GPU keeps all of its experts in CPU memory.
+func ModelMoECacheHostExpertsSize(model Model) (uint64, error) {
+	if err := modelMoECacheHostExpertsSizeExt.missing(); err != nil {
+		return 0, err
+	}
+	if model == 0 {
+		return 0, errInvalidModel
+	}
+	var result ffi.Arg
+	modelMoECacheHostExpertsSizeExt.fn.Call(unsafe.Pointer(&result), unsafe.Pointer(&model))
 	return uint64(result), nil
 }
 
