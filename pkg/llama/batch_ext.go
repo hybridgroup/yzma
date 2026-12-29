@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"sync"
 	"unsafe"
 
+	"github.com/ebitengine/purego"
 	"github.com/hybridgroup/yzma/pkg/loader"
 	"github.com/jupiterrider/ffi"
 )
@@ -298,7 +300,7 @@ func BatchExtClear(batch BatchExt) error {
 	if batch == 0 {
 		return errInvalidBatchExt
 	}
-	batchExtClearFunc.Call(nil, unsafe.Pointer(&batch))
+	callBatchExt(batchExtClearFunc, batch)
 
 	return nil
 }
@@ -309,8 +311,7 @@ func BatchExtAdd(batch BatchExt, seqID SeqId) (int32, error) {
 	if batch == 0 {
 		return 0, errInvalidBatchExt
 	}
-	var result ffi.Arg
-	batchExtAddFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&batch), &seqID)
+	result := callBatchExt(batchExtAddFunc, batch, int32(seqID))
 
 	return addResult(int32(result))
 }
@@ -321,8 +322,7 @@ func BatchExtAddToken(batch BatchExt, seqID SeqId, token Token) (int32, error) {
 	if batch == 0 {
 		return 0, errInvalidBatchExt
 	}
-	var result ffi.Arg
-	batchExtAddTokenFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&batch), &seqID, &token)
+	result := callBatchExt(batchExtAddTokenFunc, batch, int32(seqID), int32(token))
 
 	return addResult(int32(result))
 }
@@ -350,8 +350,7 @@ func BatchExtAddEmbdRow(batch BatchExt, seqID SeqId, row int32) (int32, error) {
 	if batch == 0 {
 		return 0, errInvalidBatchExt
 	}
-	var result ffi.Arg
-	batchExtAddEmbdRowFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&batch), &seqID, &row)
+	result := callBatchExt(batchExtAddEmbdRowFunc, batch, int32(seqID), row)
 
 	return addResult(int32(result))
 }
@@ -362,10 +361,9 @@ func BatchExtAddSeq(batch BatchExt, idx int32, seqID SeqId) error {
 	if batch == 0 {
 		return errInvalidBatchExt
 	}
-	var result ffi.Arg
-	batchExtAddSeqFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&batch), &idx, &seqID)
+	result := callBatchExt(batchExtAddSeqFunc, batch, idx, int32(seqID))
 
-	return setResult(result, "add sequence %d to index %d", seqID, idx)
+	return setResult(result, "add sequence %d to index %d", int32(seqID), idx)
 }
 
 // BatchExtSetEmbdToken sets the token embedding for the entry at idx.
@@ -408,8 +406,7 @@ func BatchExtSetOutputEmbd(batch BatchExt, idx int32, value bool) error {
 	if batch == 0 {
 		return errInvalidBatchExt
 	}
-	var result ffi.Arg
-	batchExtSetOutputEmbdFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&batch), &idx, &value)
+	result := callBatchExt(batchExtSetOutputEmbdFunc, batch, idx, boolArg(value))
 
 	return setResult(result, "set output embedding at index %d", idx)
 }
@@ -420,8 +417,7 @@ func BatchExtSetOutputLogits(batch BatchExt, idx int32, value bool) error {
 	if batch == 0 {
 		return errInvalidBatchExt
 	}
-	var result ffi.Arg
-	batchExtSetOutputLogitsFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&batch), &idx, &value)
+	result := callBatchExt(batchExtSetOutputLogitsFunc, batch, idx, boolArg(value))
 
 	return setResult(result, "set output logits at index %d", idx)
 }
@@ -437,12 +433,13 @@ func BatchExtSetPos(batch BatchExt, idx int32, pos ...Pos) error {
 	}
 
 	// llama.cpp reads as many positions as the entry needs, so pad to the maximum.
-	var p [mropeSections]Pos
-	copy(p[:], pos)
-	pp := &p[0]
-	var result ffi.Arg
-	batchExtSetPosFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&batch), &idx, unsafe.Pointer(&pp))
-	runtime.KeepAlive(&p)
+	c := batchExtCalls.Get().(*batchExtCall)
+	c.pos = [mropeSections]Pos{}
+	copy(c.pos[:], pos)
+	c.args = [3]uintptr{uintptr(batch), uintptr(idx), uintptr(unsafe.Pointer(&c.pos[0]))}
+	r1, _, _ := purego.SyscallN(batchExtSetPosFunc.Addr, c.args[:]...)
+	batchExtCalls.Put(c)
+	result := ffi.Arg(r1)
 
 	return setResult(result, "set position at index %d", idx)
 }
@@ -458,8 +455,7 @@ func BatchExtSetDecisionOrder(batch BatchExt, idx int32, order DecisionOrder) er
 	if !hasBatchExtSetDecisionOrder {
 		return ErrBatchExtNoDecisionOrder
 	}
-	var result ffi.Arg
-	batchExtSetDecisionOrderFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&batch), &idx, &order)
+	result := callBatchExt(batchExtSetDecisionOrderFunc, batch, idx, int32(order))
 
 	return setResult(result, "set decision order at index %d", idx)
 }
@@ -475,8 +471,7 @@ func BatchExtSetDecisionGroup(batch BatchExt, idx int32, group int32) error {
 	if !hasBatchExtSetDecisionGroup {
 		return ErrBatchExtNoDecisionGroup
 	}
-	var result ffi.Arg
-	batchExtSetDecisionGroupFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&batch), &idx, &group)
+	result := callBatchExt(batchExtSetDecisionGroupFunc, batch, idx, group)
 
 	return setResult(result, "set decision group at index %d", idx)
 }
@@ -491,8 +486,7 @@ func BatchExtSetPoolSpan(batch BatchExt, idx int32, span int32) error {
 	if !hasPoolSpan {
 		return ErrBatchExtNoPoolSpan
 	}
-	var result ffi.Arg
-	batchExtSetPoolSpanFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&batch), &idx, &span)
+	result := callBatchExt(batchExtSetPoolSpanFunc, batch, idx, span)
 
 	return setResult(result, "set pool span at index %d", idx)
 }
@@ -506,8 +500,7 @@ func BatchExtSetPoolSpanType(batch BatchExt, span int32, typ PoolSpanType) error
 	if !hasPoolSpan {
 		return ErrBatchExtNoPoolSpan
 	}
-	var result ffi.Arg
-	batchExtSetPoolSpanTypeFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&batch), &span, &typ)
+	result := callBatchExt(batchExtSetPoolSpanTypeFunc, batch, span, int32(typ))
 
 	return setResult(result, "set type of pool span %d", span)
 }
@@ -522,8 +515,7 @@ func BatchExtSetAttnScope(batch BatchExt, idx int32, scope int32) error {
 	if !hasBatchExtSetAttnScope {
 		return ErrBatchExtNoAttnScope
 	}
-	var result ffi.Arg
-	batchExtSetAttnScopeFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&batch), &idx, &scope)
+	result := callBatchExt(batchExtSetAttnScopeFunc, batch, idx, scope)
 
 	return setResult(result, "set attention scope at index %d", idx)
 }
@@ -576,6 +568,35 @@ func Process(ctx Context, typ ProcessType, batch BatchExt) (int32, error) {
 	return int32(result), nil
 }
 
+// batchExtCall is reusable storage for one native call.
+type batchExtCall struct {
+	args [3]uintptr
+	pos  [mropeSections]Pos
+}
+
+var batchExtCalls = sync.Pool{New: func() any { return new(batchExtCall) }}
+
+// callBatchExt calls a function that takes the batch and up to 2 integers.
+// It skips libffi, which allocates on every call.
+func callBatchExt(fn ffi.Fun, batch BatchExt, values ...int32) ffi.Arg {
+	c := batchExtCalls.Get().(*batchExtCall)
+	c.args[0] = uintptr(batch)
+	for i, v := range values {
+		c.args[i+1] = uintptr(v)
+	}
+	r1, _, _ := purego.SyscallN(fn.Addr, c.args[:len(values)+1]...)
+	batchExtCalls.Put(c)
+
+	return ffi.Arg(r1)
+}
+
+func boolArg(value bool) int32 {
+	if value {
+		return 1
+	}
+	return 0
+}
+
 // prepStaging loads the first of names that the library has. The staging header has no C linkage,
 // so names also holds the C++ names.
 func prepStaging(lib loader.Lib, fn *ffi.Fun, names []string, ret *ffi.Type, args ...*ffi.Type) bool {
@@ -612,10 +633,16 @@ func addResult(idx int32) (int32, error) {
 	return idx, fmt.Errorf("%w: code %d", ErrBatchExtRejected, idx)
 }
 
-func setResult(result ffi.Arg, format string, args ...any) error {
+// setResult takes int32 values so that they are only boxed for an error.
+func setResult(result ffi.Arg, format string, values ...int32) error {
 	if result.Bool() {
 		return nil
 	}
 
-	return fmt.Errorf("%w: "+format, append([]any{ErrBatchExtRejected}, args...)...)
+	args := []any{ErrBatchExtRejected}
+	for _, v := range values {
+		args = append(args, v)
+	}
+
+	return fmt.Errorf("%w: "+format, args...)
 }

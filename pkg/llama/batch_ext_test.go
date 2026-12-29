@@ -2,7 +2,9 @@ package llama
 
 import (
 	"errors"
+	"fmt"
 	"slices"
+	"sync"
 	"testing"
 )
 
@@ -65,6 +67,8 @@ func TestBatchExtInvalidHandles(t *testing.T) {
 }
 
 func TestBatchExtProcessMatchesDecode(t *testing.T) {
+	testModelFileName(t)
+	testSetup(t)
 	model, ctx := testBatchExtContext(t, ContextDefaultParams())
 
 	vocab := ModelGetVocab(model)
@@ -131,7 +135,145 @@ func TestBatchExtProcessMatchesDecode(t *testing.T) {
 	}
 }
 
+func fillTextRows(batch BatchExt, tokens []Token) error {
+	if err := BatchExtClear(batch); err != nil {
+		return err
+	}
+	for i, tok := range tokens {
+		idx, err := BatchExtAddToken(batch, 0, tok)
+		if err != nil {
+			return err
+		}
+		if idx != int32(i) {
+			return fmt.Errorf("row %d has index %d", i, idx)
+		}
+		if err := BatchExtSetPos(batch, idx, Pos(i)); err != nil {
+			return err
+		}
+		if err := BatchExtSetOutputLogits(batch, idx, i == len(tokens)-1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func TestBatchExtAllocations(t *testing.T) {
+	testModelFileName(t)
+	testSetup(t)
+	_, ctx := testBatchExtContext(t, ContextDefaultParams())
+
+	batch, err := BatchExtInit(ctx)
+	if err != nil {
+		t.Fatalf("BatchExtInit failed: %v", err)
+	}
+	defer BatchExtFree(batch)
+
+	// The race detector makes sync.Pool drop items, so allow up to 2 per row.
+	tokens := make([]Token, 512)
+	allocs := testing.AllocsPerRun(20, func() {
+		if err := fillTextRows(batch, tokens); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if allocs > float64(2*len(tokens)) {
+		t.Fatalf("%v allocations for %d rows", allocs, len(tokens))
+	}
+}
+
+func TestBatchExtConcurrentFill(t *testing.T) {
+	testModelFileName(t)
+	testSetup(t)
+	model, ctx := testBatchExtContext(t, ContextDefaultParams())
+	nVocab := int(VocabNTokens(ModelGetVocab(model)))
+	mem, err := GetMemory(ctx)
+	if err != nil {
+		t.Fatalf("GetMemory failed: %v", err)
+	}
+
+	const nBatches = 8
+	tokens := make([][]Token, nBatches)
+	batches := make([]BatchExt, nBatches)
+	for i := range batches {
+		for j := range 64 {
+			tokens[i] = append(tokens[i], Token(100+i*64+j))
+		}
+		if batches[i], err = BatchExtInit(ctx); err != nil {
+			t.Fatalf("BatchExtInit failed: %v", err)
+		}
+		defer BatchExtFree(batches[i])
+	}
+
+	process := func(batch BatchExt) []float32 {
+		t.Helper()
+		MemoryClear(mem, true)
+		if rc, err := Process(ctx, ProcessTypeDecode, batch); err != nil || rc != 0 {
+			t.Fatalf("Process returned %d, %v", rc, err)
+		}
+		logits, err := GetLogitsIth(ctx, -1, nVocab)
+		if err != nil || logits == nil {
+			t.Fatalf("GetLogitsIth returned no logits: %v", err)
+		}
+		return slices.Clone(logits)
+	}
+
+	want := make([][]float32, nBatches)
+	for i, batch := range batches {
+		if err := fillTextRows(batch, tokens[i]); err != nil {
+			t.Fatal(err)
+		}
+		want[i] = process(batch)
+	}
+
+	var wg sync.WaitGroup
+	for i, batch := range batches {
+		wg.Go(func() {
+			for range 50 {
+				if err := fillTextRows(batch, tokens[i]); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if t.Failed() {
+		return
+	}
+
+	for i, batch := range batches {
+		got := process(batch)
+		for j := range got {
+			if d := got[j] - want[i][j]; d > 1e-3 || d < -1e-3 {
+				t.Fatalf("batch %d logit %d is %v after a concurrent fill, want %v", i, j, got[j], want[i][j])
+			}
+		}
+	}
+}
+
+func BenchmarkBatchExtTextRows(b *testing.B) {
+	benchmarkSetupOnce(b)
+	batch, err := BatchExtInit(benchCtx)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer BatchExtFree(batch)
+
+	for _, n := range []int{1, 128, 1024} {
+		tokens := make([]Token, n)
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if err := fillTextRows(batch, tokens); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
 func TestBatchExtErrors(t *testing.T) {
+	testModelFileName(t)
+	testSetup(t)
 	params := ContextDefaultParams()
 	params.NBatch = 2
 	params.NUbatch = 2
