@@ -164,3 +164,36 @@ func TestModelNLayerOffload(t *testing.T) {
 		t.Errorf("ModelNLayerOffload = %d, %v, want %d, nil", n, err, want)
 	}
 }
+
+func TestModelMoECacheHostExpertsSizeMissing(t *testing.T) {
+	saved := modelMoECacheHostExpertsSizeExt.ok
+	modelMoECacheHostExpertsSizeExt.ok = false
+	defer func() { modelMoECacheHostExpertsSizeExt.ok = saved }()
+
+	if n, err := ModelMoECacheHostExpertsSize(1); n != 0 || !errors.Is(err, ErrExtNotFound) {
+		t.Errorf("ModelMoECacheHostExpertsSize = %d, %v, want 0, ErrExtNotFound", n, err)
+	}
+}
+
+func TestModelMoECacheHostExpertsSize(t *testing.T) {
+	testSetup(t)
+	defer testCleanup(t)
+
+	if !modelMoECacheHostExpertsSizeExt.ok {
+		t.Skipf("library does not export %s", modelMoECacheHostExpertsSizeExt.name)
+	}
+	if _, err := ModelMoECacheHostExpertsSize(0); !errors.Is(err, errInvalidModel) {
+		t.Errorf("ModelMoECacheHostExpertsSize(0) returned %v, want errInvalidModel", err)
+	}
+
+	model, err := ModelLoadFromFile(testModelFileName(t), ModelDefaultParams())
+	if err != nil {
+		t.Fatalf("ModelLoadFromFile failed: %v", err)
+	}
+	defer ModelFree(model)
+
+	// The test model is dense, so it has no experts.
+	if n, err := ModelMoECacheHostExpertsSize(model); err != nil || n != 0 {
+		t.Errorf("ModelMoECacheHostExpertsSize = %d, %v, want 0, nil", n, err)
+	}
+}
