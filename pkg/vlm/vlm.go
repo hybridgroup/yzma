@@ -137,6 +137,12 @@ func (m *VLM) Results(chunks mtmd.InputChunks) (string, error) {
 	results := ""
 	buf := make([]byte, 128)
 
+	batch, err := llama.BatchExtInit(m.ModelContext)
+	if err != nil {
+		return "", err
+	}
+	defer llama.BatchExtFree(batch)
+
 	for i := 0; i < int(nBatch); i++ {
 		token := llama.SamplerSample(m.Sampler, m.ModelContext, -1)
 
@@ -148,16 +154,35 @@ func (m *VLM) Results(chunks mtmd.InputChunks) (string, error) {
 		piece, buf = tokenPiece(vocab, token, buf)
 		results += piece
 
-		batch := llama.BatchGetOne([]llama.Token{token})
-		batch.Pos = &n
-
-		llama.Decode(m.ModelContext, batch)
+		if err := m.decodeToken(batch, token, n); err != nil {
+			return "", err
+		}
 		n++
 	}
 
 	m.Clear()
 
 	return results, nil
+}
+
+// decodeToken decodes one token at pos and asks for its logits.
+func (m *VLM) decodeToken(batch llama.BatchExt, token llama.Token, pos llama.Pos) error {
+	if err := llama.BatchExtClear(batch); err != nil {
+		return err
+	}
+	idx, err := llama.BatchExtAddToken(batch, 0, token)
+	if err != nil {
+		return err
+	}
+	if err := llama.BatchExtSetPos(batch, idx, pos); err != nil {
+		return err
+	}
+	if err := llama.BatchExtSetOutputLogits(batch, idx, true); err != nil {
+		return err
+	}
+	_, err = llama.Process(m.ModelContext, llama.ProcessTypeDecode, batch)
+
+	return err
 }
 
 // tokenPiece returns the text of token. It grows buf when the piece does not fit

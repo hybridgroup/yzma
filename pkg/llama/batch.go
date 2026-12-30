@@ -24,6 +24,9 @@ var (
 	ErrBatchNotWritable = errors.New("batch owns no writable token arrays")
 	// ErrBatchIndexRange means the index does not address a token in the batch.
 	ErrBatchIndexRange = errors.New("batch index out of range")
+	// ErrNoLegacyBatch means the llama.cpp library does not export the deprecated
+	// [Batch] function. Use [BatchExt] and [Process] instead.
+	ErrNoLegacyBatch = errors.New("legacy batch function not found in library")
 )
 
 var (
@@ -48,22 +51,14 @@ var (
 	batchGetOneFunc ffi.Fun
 )
 
-func loadBatchFuncs(lib loader.Lib) error {
-	var err error
-
-	if batchInitFunc, err = lib.Prep("llama_batch_init", &ffiTypeBatch, &ffi.TypeSint32, &ffi.TypeSint32, &ffi.TypeSint32); err != nil {
-		return loadError("llama_batch_init", err)
-	}
-
-	if batchFreeFunc, err = lib.Prep("llama_batch_free", &ffi.TypeVoid, &ffiTypeBatch); err != nil {
-		return loadError("llama_batch_free", err)
-	}
-
-	if batchGetOneFunc, err = lib.Prep("llama_batch_get_one", &ffiTypeBatch, &ffi.TypePointer, &ffi.TypeSint32); err != nil {
-		return loadError("llama_batch_get_one", err)
-	}
-
-	return nil
+// loadLegacyBatchFuncs loads the functions that llama.cpp deprecates in favor of [BatchExt].
+// They are optional, and the address of a missing one is 0.
+func loadLegacyBatchFuncs(lib loader.Lib) {
+	batchInitFunc, _ = lib.Prep("llama_batch_init", &ffiTypeBatch, &ffi.TypeSint32, &ffi.TypeSint32, &ffi.TypeSint32)
+	batchFreeFunc, _ = lib.Prep("llama_batch_free", &ffi.TypeVoid, &ffiTypeBatch)
+	batchGetOneFunc, _ = lib.Prep("llama_batch_get_one", &ffiTypeBatch, &ffi.TypePointer, &ffi.TypeSint32)
+	encodeFunc, _ = lib.Prep("llama_encode", &ffi.TypeSint32, &ffi.TypePointer, &ffiTypeBatch)
+	decodeFunc, _ = lib.Prep("llama_decode", &ffi.TypeSint32, &ffi.TypePointer, &ffiTypeBatch)
 }
 
 // BatchInit allocates a batch of tokens on the heap that can hold a maximum of nTokens.
@@ -73,8 +68,12 @@ func loadBatchFuncs(lib loader.Lib) error {
 // Otherwise, Batch.token will be allocated to store nTokens [Token]
 // The rest of the Batch members are allocated with size n_tokens
 // All members are left uninitialized.
+// It returns a zero Batch when the library does not have the function.
 func BatchInit(nTokens int32, embd int32, nSeqMax int32) Batch {
 	var batch Batch
+	if batchInitFunc.Addr == 0 {
+		return batch
+	}
 	batchInitFunc.Call(unsafe.Pointer(&batch.BatchData), &nTokens, &embd, &nSeqMax)
 	batch.capTokens = nTokens
 	batch.capSeq = nSeqMax
@@ -88,7 +87,11 @@ func BatchInit(nTokens int32, embd int32, nSeqMax int32) Batch {
 }
 
 // BatchFree frees a Batch of tokens allocated with BatchInit.
+// It returns [ErrNoLegacyBatch] when the library does not have the function.
 func BatchFree(batch Batch) error {
+	if batchFreeFunc.Addr == 0 {
+		return ErrNoLegacyBatch
+	}
 	batchFreeFunc.Call(nil, unsafe.Pointer(&batch.BatchData))
 
 	return nil
@@ -103,9 +106,10 @@ func BatchFree(batch Batch) error {
 // can be passed to [Decode] or [Encode], but [Batch.Add] and [Batch.SetLogit]
 // report [ErrBatchNotWritable] on it. Use [BatchInit] for a batch you intend to
 // fill in yourself.
+// It returns a zero Batch when the library does not have the function.
 func BatchGetOne(tokens []Token) Batch {
 	var batch Batch
-	if len(tokens) == 0 {
+	if len(tokens) == 0 || batchGetOneFunc.Addr == 0 {
 		return batch
 	}
 	toks := unsafe.SliceData(tokens)
