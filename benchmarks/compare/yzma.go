@@ -41,6 +41,7 @@ type yzmaEngine struct {
 	opts     YzmaOptions
 	model    llama.Model
 	ctx      llama.Context
+	batch    llama.BatchExt
 	mctx     mtmd.Context
 	template string
 
@@ -117,6 +118,12 @@ func (e *yzmaEngine) Load(req Request) error {
 	}
 	e.ctx = ctx
 
+	batch, err := llama.BatchExtInit(ctx)
+	if err != nil {
+		return err
+	}
+	e.batch = batch
+
 	e.template = llama.ModelChatTemplate(model, "")
 	if t, err := jinja.Compile(e.template); err == nil {
 		e.compiled = t
@@ -175,8 +182,8 @@ func (e *yzmaEngine) Embed(req Request) (Result, error) {
 	vocab := llama.ModelGetVocab(e.model)
 	tokens := llama.Tokenize(vocab, req.Prompt, true, true)
 
-	if _, err := llama.Decode(e.ctx, llama.BatchGetOne(tokens)); err != nil {
-		return Result{}, fmt.Errorf("decode failed: %w", err)
+	if err := e.decode(tokens, 0); err != nil {
+		return Result{}, err
 	}
 
 	vec, err := llama.GetEmbeddingsSeq(e.ctx, 0, llama.ModelNEmbd(e.model))
@@ -210,6 +217,7 @@ func (e *yzmaEngine) Close() {
 		mtmd.LogSet(llama.LogNormal)
 	}
 
+	llama.BatchExtFree(e.batch)
 	llama.Free(e.ctx)
 	llama.ModelFree(e.model)
 	llama.LogSet(llama.LogNormal)
@@ -235,11 +243,14 @@ func (e *yzmaEngine) generateText(req Request) (Result, error) {
 	prompt := e.render(req.Prompt)
 
 	tokens := llama.Tokenize(vocab, prompt, true, true)
-	batch := llama.BatchGetOne(tokens)
 
+	var pos llama.Pos
 	result := Result{PromptTokens: len(tokens)}
 	for range req.MaxTokens {
-		llama.Decode(e.ctx, batch)
+		if err := e.decode(tokens, pos); err != nil {
+			return result, err
+		}
+		pos += llama.Pos(len(tokens))
 
 		token := llama.SamplerSample(e.sampler, e.ctx, -1)
 		if llama.VocabIsEOG(vocab, token) {
@@ -255,7 +266,7 @@ func (e *yzmaEngine) generateText(req Request) (Result, error) {
 		result.Tokens++
 		result.Text += piece(vocab, token)
 
-		batch = llama.BatchGetOne([]llama.Token{token})
+		tokens = []llama.Token{token}
 	}
 
 	result.Total = time.Since(start)
@@ -317,10 +328,9 @@ func (e *yzmaEngine) generateWithImage(req Request) (Result, error) {
 		result.Tokens++
 		result.Text += piece(vocab, token)
 
-		batch := llama.BatchGetOne([]llama.Token{token})
-		batch.Pos = &n
-
-		llama.Decode(e.ctx, batch)
+		if err := e.decode([]llama.Token{token}, n); err != nil {
+			return result, err
+		}
 		n++
 	}
 
@@ -330,6 +340,39 @@ func (e *yzmaEngine) generateWithImage(req Request) (Result, error) {
 	}
 
 	return result, nil
+}
+
+// decode runs tokens from position pos and outputs the last one.
+func (e *yzmaEngine) decode(tokens []llama.Token, pos llama.Pos) error {
+	if err := llama.BatchExtClear(e.batch); err != nil {
+		return err
+	}
+
+	for i, token := range tokens {
+		idx, err := llama.BatchExtAddToken(e.batch, 0, token)
+		if err != nil {
+			return fmt.Errorf("unable to add token %d: %w", i, err)
+		}
+		if err := llama.BatchExtSetPos(e.batch, idx, pos+llama.Pos(i)); err != nil {
+			return err
+		}
+
+		// Mean pooling needs the output of every token.
+		output := e.opts.Embeddings || i == len(tokens)-1
+		if err := llama.BatchExtSetOutputLogits(e.batch, idx, output); err != nil {
+			return err
+		}
+	}
+
+	ret, err := llama.Process(e.ctx, llama.ProcessTypeDecode, e.batch)
+	if err != nil {
+		return fmt.Errorf("decode failed: %w", err)
+	}
+	if ret != 0 {
+		return fmt.Errorf("decode gave %d", ret)
+	}
+
+	return nil
 }
 
 // reset clears the KV cache, so the next generation starts the same way this
