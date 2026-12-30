@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"path"
-	"unsafe"
 
 	"github.com/hybridgroup/yzma/pkg/llama"
 	"github.com/hybridgroup/yzma/pkg/mtmd"
@@ -65,12 +64,11 @@ func describe(tmpFile string) error {
 	var n llama.Pos
 	mtmd.HelperEvalChunks(mtmdCtx, lctx, output, 0, 0, int32(ctxParams.NBatch), true, &n)
 
-	var sz int32 = 1
-	batch := llama.BatchInit(1, 0, 1)
-	batch.NSeqId = &sz
-	batch.NTokens = 1
-	seqs := unsafe.SliceData([]llama.SeqId{0})
-	batch.SeqId = &seqs
+	batch, err := llama.BatchExtInit(lctx)
+	if err != nil {
+		return err
+	}
+	defer llama.BatchExtFree(batch)
 
 	fmt.Println()
 
@@ -87,10 +85,12 @@ func describe(tmpFile string) error {
 
 		fmt.Print(string(buf[:l]))
 
-		batch.Token = &token
-		batch.Pos = &n
+		llama.BatchExtClear(batch)
+		idx, _ := llama.BatchExtAddToken(batch, 0, token)
+		llama.BatchExtSetPos(batch, idx, n)
+		llama.BatchExtSetOutputLogits(batch, idx, true)
 
-		llama.Decode(lctx, batch)
+		llama.Process(lctx, llama.ProcessTypeDecode, batch)
 		n++
 	}
 

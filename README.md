@@ -29,10 +29,10 @@ import (
 )
 
 var (
-	modelFile            = "SmolLM2-135M.Q4_K_M.gguf"
-	prompt               = "Are you ready to go?"
-	libPath              = os.Getenv("YZMA_LIB")
-	responseLength int32 = 12
+	modelFile      = "SmolLM2-135M.Q4_K_M.gguf"
+	prompt         = "Are you ready to go?"
+	libPath        = os.Getenv("YZMA_LIB")
+	responseLength = 12
 )
 
 func main() {
@@ -48,13 +48,23 @@ func main() {
 
 	tokens := llama.Tokenize(vocab, prompt, true, false)
 
-	batch := llama.BatchGetOne(tokens)
+	batch, _ := llama.BatchExtInit(ctx)
+	defer llama.BatchExtFree(batch)
 
 	sampler := llama.SamplerChainInit(llama.SamplerChainDefaultParams())
 	llama.SamplerChainAdd(sampler, llama.SamplerInitGreedy())
 
-	for pos := int32(0); pos < responseLength; pos += batch.NTokens {
-		llama.Decode(ctx, batch)
+	var pos llama.Pos
+	for range responseLength {
+		llama.BatchExtClear(batch)
+		for _, token := range tokens {
+			idx, _ := llama.BatchExtAddToken(batch, 0, token)
+			llama.BatchExtSetPos(batch, idx, pos)
+			pos++
+		}
+		llama.BatchExtSetOutputLogits(batch, int32(len(tokens)-1), true)
+		llama.Process(ctx, llama.ProcessTypeDecode, batch)
+
 		token := llama.SamplerSample(sampler, ctx, -1)
 
 		if llama.VocabIsEOG(vocab, token) {
@@ -67,7 +77,7 @@ func main() {
 
 		fmt.Print(string(buf[:len]))
 
-		batch = llama.BatchGetOne([]llama.Token{token})
+		tokens = []llama.Token{token}
 	}
 
 	fmt.Println()

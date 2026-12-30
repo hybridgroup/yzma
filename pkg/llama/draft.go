@@ -29,28 +29,24 @@ type DraftResult struct {
 //
 // Parameters:
 //   - ctx: draft model context
-//   - batch: pre-allocated single-token batch for draft model
+//   - batch: not used, and can be nil
 //   - vocab: vocabulary for EOG checking
 //   - sampler: sampler to use (greedy or sampling chain)
 //   - lastToken: the last accepted token (starting point)
 //   - nPast: current draft model KV cache position
-//   - seqIDs: sequence IDs for the batch
+//   - seqIDs: sequence IDs for each token, at least one
 //   - nDraft: maximum number of tokens to draft
 //   - greedy: if true, skip candidate probability capture
 //   - outTokens: pre-allocated output buffer for draft tokens (len >= nDraft)
 //   - outDists: pre-allocated output buffer for sparse distributions (len >= nDraft, nil for greedy)
 //
 // Returns the number of tokens drafted, the updated nPast position, and an
-// error if the batch could not be filled at all.
-//
-// A non-nil error means the batch is unusable for drafting, which is a caller
-// misconfiguration rather than a model outcome: it is not a single-token batch
-// from [BatchInit], so no draft can ever be produced from it and every call will
-// fail the same way. Reaching the end of generation, a decode failure, or nDraft
-// tokens is ordinary and reported through drafted with a nil error.
+// error if a token could not be added to the internal batch, for example because
+// a sequence ID is out of range. Reaching the end of generation, a decode failure,
+// or nDraft tokens is ordinary and reported through drafted with a nil error.
 func DraftGenerate(
 	ctx Context,
-	batch *Batch,
+	_ *Batch,
 	vocab Vocab,
 	sampler Sampler,
 	lastToken Token,
@@ -65,30 +61,25 @@ func DraftGenerate(
 		return 0, nPast, nil
 	}
 
+	batch, err := BatchExtInit(ctx)
+	if err != nil {
+		return 0, nPast, fmt.Errorf("draft batch: %w", err)
+	}
+	defer BatchExtFree(batch)
+
 	var (
-		decodeResult ffi.Arg
 		sampleResult ffi.Arg
 		sampleIdx    int32 = -1
 		candidateIdx int32 = 0
 	)
 
 	for range nDraft {
-		// Clear and add single token to batch.
-		batch.NTokens = 0
-		if addErr := batch.Add(lastToken, nPast, seqIDs, true); addErr != nil {
-			// The batch is the caller's, unchanged across iterations, so a
-			// failure here fails identically every time. Reporting it beats
-			// returning an empty draft that reads as "the model had nothing".
-			return drafted, nPast, fmt.Errorf("draft batch: %w", addErr)
-		}
-
-		if decodeFunc.Addr == 0 {
-			return drafted, nPast, ErrNoLegacyBatch
+		if err := setDraftToken(batch, lastToken, nPast, seqIDs); err != nil {
+			return drafted, nPast, fmt.Errorf("draft batch: %w", err)
 		}
 
 		// Decode single token.
-		decodeFunc.Call(unsafe.Pointer(&decodeResult), unsafe.Pointer(&ctx), unsafe.Pointer(&batch.BatchData))
-		if int32(decodeResult) != 0 {
+		if rc, err := Process(ctx, ProcessTypeDecode, batch); err != nil || rc != 0 {
 			break
 		}
 		nPast++
@@ -142,4 +133,28 @@ func DraftGenerate(
 	}
 
 	return drafted, nPast, nil
+}
+
+// setDraftToken makes token the only entry of the batch.
+func setDraftToken(batch BatchExt, token Token, pos Pos, seqIDs []SeqId) error {
+	if len(seqIDs) == 0 {
+		return ErrBatchExtInvalidSeqID
+	}
+	if err := BatchExtClear(batch); err != nil {
+		return err
+	}
+	idx, err := BatchExtAddToken(batch, seqIDs[0], token)
+	if err != nil {
+		return err
+	}
+	for _, seqID := range seqIDs[1:] {
+		if err := BatchExtAddSeq(batch, idx, seqID); err != nil {
+			return err
+		}
+	}
+	if err := BatchExtSetPos(batch, idx, pos); err != nil {
+		return err
+	}
+
+	return BatchExtSetOutputLogits(batch, idx, true)
 }

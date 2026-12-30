@@ -180,10 +180,15 @@ func clearMemory() {
 func chat(text string, first bool) string {
 	tokens := llama.Tokenize(vocab, text, first, true)
 
-	batch := llama.BatchGetOne(tokens)
+	batch, err := llama.BatchExtInit(lctx)
+	if err != nil {
+		fmt.Println("unable to create batch", err.Error())
+		os.Exit(1)
+	}
+	defer llama.BatchExtFree(batch)
 
 	if llama.ModelHasEncoder(model) {
-		if _, err := llama.Encode(lctx, batch); err != nil {
+		if err := process(llama.ProcessTypeEncode, batch, tokens); err != nil {
 			fmt.Println("unable to encode", err.Error())
 			os.Exit(1)
 		}
@@ -193,15 +198,15 @@ func chat(text string, first bool) string {
 			start = llama.VocabBOS(vocab)
 		}
 
-		batch = llama.BatchGetOne([]llama.Token{start})
+		tokens = []llama.Token{start}
 	}
 
 	fmt.Println()
 
 	response := ""
 	buf := make([]byte, 256)
-	for pos := int32(0); pos < int32(*predictSize); pos += batch.NTokens {
-		if _, err := llama.Decode(lctx, batch); err != nil {
+	for range *predictSize {
+		if err := process(llama.ProcessTypeDecode, batch, tokens); err != nil {
 			fmt.Println("unable to decode, the context may be full:", err.Error())
 			os.Exit(1)
 		}
@@ -223,7 +228,7 @@ func chat(text string, first bool) string {
 			next = string(buf[:l])
 		}
 
-		batch = llama.BatchGetOne([]llama.Token{token})
+		tokens = []llama.Token{token}
 
 		fmt.Print(next)
 		response += next
@@ -232,6 +237,44 @@ func chat(text string, first bool) string {
 	fmt.Println()
 
 	return response
+}
+
+// process runs tokens after what the memory already holds, and asks for the logits of the last one.
+func process(typ llama.ProcessType, batch llama.BatchExt, tokens []llama.Token) error {
+	mem, err := llama.GetMemory(lctx)
+	if err != nil {
+		return err
+	}
+	last, err := llama.MemorySeqPosMax(mem, 0)
+	if err != nil {
+		return err
+	}
+
+	if err := llama.BatchExtClear(batch); err != nil {
+		return err
+	}
+	for i, token := range tokens {
+		idx, err := llama.BatchExtAddToken(batch, 0, token)
+		if err != nil {
+			return err
+		}
+		if err := llama.BatchExtSetPos(batch, idx, last+1+llama.Pos(i)); err != nil {
+			return err
+		}
+		if err := llama.BatchExtSetOutputLogits(batch, idx, i == len(tokens)-1); err != nil {
+			return err
+		}
+	}
+
+	ret, err := llama.Process(lctx, typ, batch)
+	if err != nil {
+		return err
+	}
+	if ret != 0 {
+		return fmt.Errorf("llama.cpp returned %d", ret)
+	}
+
+	return nil
 }
 
 // chatTemplate formats messages and reports false when llama.cpp does not know the template.

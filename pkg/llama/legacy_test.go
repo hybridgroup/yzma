@@ -125,4 +125,15 @@ func TestLoadWithoutLegacyBatch(t *testing.T) {
 	if err != nil || logits == nil {
 		t.Fatalf("GetLogitsIth returned no logits: %v", err)
 	}
+
+	sampler := SamplerInitGreedy()
+	defer SamplerFree(sampler)
+	drafted, _, err := DraftGenerate(
+		ctx, nil, ModelGetVocab(model), sampler,
+		4, 3, []SeqId{0}, 2,
+		true, make([]Token, 2), nil,
+	)
+	if err != nil || drafted == 0 {
+		t.Fatalf("DraftGenerate = %d, %v, want a draft", drafted, err)
+	}
 }
