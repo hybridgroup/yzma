@@ -12,6 +12,12 @@ import (
 // MaxTopKLogits is the largest k that TopKLogits accepts. It matches the limit in llama.cpp.
 const MaxTopKLogits = 128
 
+// block is the number of logits that TopKLogits checks at once.
+const block = 8
+
+// fastMax is true where the float max is one instruction. On amd64 it is slower than comparisons.
+const fastMax = runtime.GOARCH == "arm64"
+
 // TopKLogits returns the tokens that a top-k sampler could keep, in token ID order.
 // It is a port of common_sampler_top_k_logits from llama.cpp.
 //
@@ -40,15 +46,18 @@ func TopKLogits(logits []float32, k int, dst []TokenData) []TokenData {
 	}
 	threshold := top[k-1]
 
-	const block = 8
 	for i := k; i < len(logits); i += block {
 		b := logits[i:min(i+block, len(logits))]
 
 		// Most blocks have nothing above the threshold. NaN fails the check, so it is not skipped.
-		if len(b) == block &&
-			b[0] <= threshold && b[1] <= threshold && b[2] <= threshold && b[3] <= threshold &&
-			b[4] <= threshold && b[5] <= threshold && b[6] <= threshold && b[7] <= threshold {
-			continue
+		if len(b) == block {
+			if fastMax {
+				if maxAtMost((*[block]float32)(b), threshold) {
+					continue
+				}
+			} else if eachAtMost((*[block]float32)(b), threshold) {
+				continue
+			}
 		}
 		for j, v := range b {
 			if v <= threshold {
@@ -64,6 +73,17 @@ func TopKLogits(logits []float32, k int, dst []TokenData) []TokenData {
 	}
 
 	return dst
+}
+
+// maxAtMost reports whether all of b is at most v. It is false if b has a NaN.
+func maxAtMost(b *[block]float32, v float32) bool {
+	return max(b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]) <= v
+}
+
+// eachAtMost gives the same result as maxAtMost.
+func eachAtMost(b *[block]float32, v float32) bool {
+	return b[0] <= v && b[1] <= v && b[2] <= v && b[3] <= v &&
+		b[4] <= v && b[5] <= v && b[6] <= v && b[7] <= v
 }
 
 // insertTopK puts v in its place in the descending values and drops the last one.

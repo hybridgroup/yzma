@@ -81,6 +81,24 @@ func TestTopKLogitsNeedsFullVocabulary(t *testing.T) {
 	}
 }
 
+func TestBlockAtMost(t *testing.T) {
+	nan := float32(math.NaN())
+	inf := float32(math.Inf(1))
+	for i := range block {
+		for _, v := range []float32{-inf, 0, 1, 2, inf, nan} {
+			var b [block]float32
+			b[i] = v
+			want := v <= 1
+			if got := maxAtMost(&b, 1); got != want {
+				t.Errorf("maxAtMost with %v at %d: got %v, want %v", v, i, got, want)
+			}
+			if got := eachAtMost(&b, 1); got != want {
+				t.Errorf("eachAtMost with %v at %d: got %v, want %v", v, i, got, want)
+			}
+		}
+	}
+}
+
 func testChain(samplers ...Sampler) Sampler {
 	chain := SamplerChainInit(SamplerChainDefaultParams())
 	for _, s := range samplers {
