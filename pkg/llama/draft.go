@@ -82,6 +82,10 @@ func DraftGenerate(
 			return drafted, nPast, fmt.Errorf("draft batch: %w", addErr)
 		}
 
+		if decodeFunc.Addr == 0 {
+			return drafted, nPast, ErrNoLegacyBatch
+		}
+
 		// Decode single token.
 		decodeFunc.Call(unsafe.Pointer(&decodeResult), unsafe.Pointer(&ctx), unsafe.Pointer(&batch.BatchData))
 		if int32(decodeResult) != 0 {

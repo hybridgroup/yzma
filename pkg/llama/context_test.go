@@ -115,8 +115,66 @@ func TestWarmup(t *testing.T) {
 	}
 	defer Free(ctx)
 
-	Warmup(ctx, model)
-	t.Log("Warmup completed successfully")
+	checkWarmup(t, ctx, model)
+
+	params.NBatch = 8
+	small, err := InitFromModel(model, params)
+	if err != nil {
+		t.Fatalf("InitFromModel failed: %v", err)
+	}
+	defer Free(small)
+	checkWarmup(t, small, model)
+}
+
+func TestWarmupEncoder(t *testing.T) {
+	modelFile := testEncoderModelFileName(t)
+
+	testSetup(t)
+	defer testCleanup(t)
+
+	model, err := ModelLoadFromFile(modelFile, ModelDefaultParams())
+	if err != nil {
+		t.Fatalf("ModelLoadFromFile failed: %v", err)
+	}
+	defer ModelFree(model)
+
+	ctx, err := InitFromModel(model, ContextDefaultParams())
+	if err != nil {
+		t.Fatalf("InitFromModel failed: %v", err)
+	}
+	defer Free(ctx)
+
+	batch, err := BatchExtInit(ctx)
+	if err != nil {
+		t.Fatalf("BatchExtInit failed: %v", err)
+	}
+	defer BatchExtFree(batch)
+
+	if err := warmupProcess(ctx, 0, batch, ProcessTypeEncode, []Token{100, 101, 102}); err != nil {
+		t.Fatalf("warmupProcess failed: %v", err)
+	}
+}
+
+// checkWarmup checks that Warmup decodes a batch and leaves the memory empty.
+func checkWarmup(t *testing.T, ctx Context, model Model) {
+	t.Helper()
+	PerfContextReset(ctx)
+	if err := Warmup(ctx, model); err != nil {
+		t.Fatalf("Warmup failed: %v", err)
+	}
+
+	want := min(32, int32(NBatch(ctx)))
+	if n := PerfContext(ctx).NPEval; n != want {
+		t.Errorf("Warmup decoded %d tokens, want %d", n, want)
+	}
+
+	mem, err := GetMemory(ctx)
+	if err != nil {
+		t.Fatalf("GetMemory failed: %v", err)
+	}
+	if pos, err := MemorySeqPosMax(mem, 0); err != nil || pos != -1 {
+		t.Errorf("MemorySeqPosMax after Warmup = %d, %v, want -1", pos, err)
+	}
 }
 
 func TestNCtx(t *testing.T) {

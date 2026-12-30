@@ -215,14 +215,6 @@ func loadContextFuncs(lib loader.Lib) error {
 		return loadError("llama_free", err)
 	}
 
-	if encodeFunc, err = lib.Prep("llama_encode", &ffi.TypeSint32, &ffi.TypePointer, &ffiTypeBatch); err != nil {
-		return loadError("llama_encode", err)
-	}
-
-	if decodeFunc, err = lib.Prep("llama_decode", &ffi.TypeSint32, &ffi.TypePointer, &ffiTypeBatch); err != nil {
-		return loadError("llama_decode", err)
-	}
-
 	if perfContextResetFunc, err = lib.Prep("llama_perf_context_reset", &ffi.TypeVoid, &ffi.TypePointer); err != nil {
 		return loadError("llama_perf_context_reset", err)
 	}
@@ -410,9 +402,13 @@ func Free(ctx Context) error {
 }
 
 // Encode encodes a batch of Token.
+// It returns [ErrNoLegacyBatch] when the library does not have the function.
 func Encode(ctx Context, batch Batch) (int32, error) {
 	if ctx == 0 {
 		return 0, errInvalidContext
+	}
+	if encodeFunc.Addr == 0 {
+		return 0, ErrNoLegacyBatch
 	}
 	var result ffi.Arg
 	encodeFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&ctx), unsafe.Pointer(&batch.BatchData))
@@ -421,9 +417,13 @@ func Encode(ctx Context, batch Batch) (int32, error) {
 }
 
 // Decode decodes a batch of Token.
+// It returns [ErrNoLegacyBatch] when the library does not have the function.
 func Decode(ctx Context, batch Batch) (int32, error) {
 	if ctx == 0 {
 		return 0, errInvalidContext
+	}
+	if decodeFunc.Addr == 0 {
+		return 0, ErrNoLegacyBatch
 	}
 	var result ffi.Arg
 	decodeFunc.Call(unsafe.Pointer(&result), unsafe.Pointer(&ctx), unsafe.Pointer(&batch.BatchData))

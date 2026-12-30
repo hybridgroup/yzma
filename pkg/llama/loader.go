@@ -49,9 +49,7 @@ func Load(path string) error {
 		return err
 	}
 
-	if err := loadBatchFuncs(lib); err != nil {
-		return err
-	}
+	loadLegacyBatchFuncs(lib)
 
 	if err := loadBatchExtFuncs(lib); err != nil {
 		return err

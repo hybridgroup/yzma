@@ -2,6 +2,7 @@ package llama
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"sync"
@@ -950,9 +951,20 @@ func Warmup(lctx Context, model Model) error {
 		tokens = append(tokens, 0)
 	}
 
+	mem, err := GetMemory(lctx)
+	if err != nil {
+		return err
+	}
+
+	batch, err := BatchExtInit(lctx)
+	if err != nil {
+		return err
+	}
+	defer BatchExtFree(batch)
+
+	// A model that rejects the warmup tokens is not an error.
 	if ModelHasEncoder(model) {
-		batch := BatchGetOne(tokens)
-		Encode(lctx, batch)
+		warmupProcess(lctx, mem, batch, ProcessTypeEncode, tokens)
 
 		start := ModelDecoderStartToken(model)
 		if start == TokenNull {
@@ -962,19 +974,54 @@ func Warmup(lctx Context, model Model) error {
 	}
 
 	if ModelHasDecoder(model) {
-		batch := BatchGetOne(tokens)
-		Decode(lctx, batch)
+		warmupProcess(lctx, mem, batch, ProcessTypeDecode, tokens)
 	}
 
-	mem, err := GetMemory(lctx)
-	if err != nil {
-		return err
-	}
 	if err := MemoryClear(mem, true); err != nil {
 		return err
 	}
 
 	Synchronize(lctx)
+
+	return nil
+}
+
+// warmupProcess runs tokens in sequence 0 after what the memory already holds.
+func warmupProcess(ctx Context, mem Memory, batch BatchExt, typ ProcessType, tokens []Token) error {
+	if err := BatchExtClear(batch); err != nil {
+		return err
+	}
+
+	var pos Pos
+	if mem != 0 {
+		last, err := MemorySeqPosMax(mem, 0)
+		if err != nil {
+			return err
+		}
+		pos = last + 1
+	}
+
+	tokens = tokens[:min(len(tokens), int(NBatch(ctx)))]
+	for i, token := range tokens {
+		idx, err := BatchExtAddToken(batch, 0, token)
+		if err != nil {
+			return err
+		}
+		if err := BatchExtSetPos(batch, idx, pos+Pos(i)); err != nil {
+			return err
+		}
+		if err := BatchExtSetOutputLogits(batch, idx, i == len(tokens)-1); err != nil {
+			return err
+		}
+	}
+
+	ret, err := Process(ctx, typ, batch)
+	if err != nil {
+		return err
+	}
+	if ret != 0 {
+		return fmt.Errorf("warmup returned %d", ret)
+	}
 
 	return nil
 }
