@@ -230,3 +230,101 @@ func BenchmarkTopKSampler(b *testing.B) {
 		})
 	}
 }
+
+func TestTopKSamplerBackendSampling(t *testing.T) {
+	testSetup(t)
+	defer testCleanup(t)
+
+	model, err := ModelLoadFromFile(testModelFileName(t), ModelDefaultParams())
+	if err != nil {
+		t.Fatalf("ModelLoadFromFile failed: %v", err)
+	}
+	defer ModelFree(model)
+
+	ctx, err := InitFromModel(model, ContextDefaultParams())
+	if err != nil {
+		t.Fatalf("InitFromModel failed: %v", err)
+	}
+	defer Free(ctx)
+
+	mem, err := GetMemory(ctx)
+	if err != nil {
+		t.Fatalf("GetMemory failed: %v", err)
+	}
+
+	vocab := ModelGetVocab(model)
+	prompt := Tokenize(vocab, "Once upon a time", true, true)
+	decode := func(t *testing.T) {
+		t.Helper()
+		MemoryClear(mem, true)
+		if _, err := Decode(ctx, BatchGetOne(prompt)); err != nil {
+			t.Fatalf("Decode failed: %v", err)
+		}
+	}
+
+	ban := func(token Token) Sampler {
+		return SamplerInitLogitBias(VocabNTokens(vocab), 1, &LogitBias{Token: token, Bias: float32(math.Inf(-1))})
+	}
+	sample := func(chain Sampler) Token {
+		defer SamplerFree(chain)
+		return SamplerSample(chain, ctx, -1)
+	}
+
+	decode(t)
+	best := sample(testChain(SamplerInitGreedy()))
+	second := sample(testChain(ban(best), SamplerInitGreedy()))
+
+	// The backend bans the best token and the CPU bans the second. So without the
+	// fallback neither case can give the right token.
+	chain := testChain(SamplerInitTopK(40), ban(second), SamplerInitGreedy())
+	defer SamplerFree(chain)
+
+	s := NewTopKSampler(chain, vocab)
+	if !s.Filters() {
+		t.Fatal("Filters is false, want true")
+	}
+
+	cases := []struct {
+		name    string
+		backend Sampler
+		token   Token
+	}{
+		{"token", testChain(ban(best), SamplerInitGreedy()), second},
+		{"logits", testChain(ban(best), SamplerInitTopK(5)), TokenNull},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			defer SamplerFree(c.backend)
+
+			if !SetSampler(ctx, 0, c.backend) {
+				t.Skip("backend sampling is not available")
+			}
+			defer SetSampler(ctx, 0, 0)
+			decode(t)
+
+			token, err := GetSampledTokenIth(ctx, -1)
+			if err != nil {
+				t.Fatalf("GetSampledTokenIth failed: %v", err)
+			}
+			if token != c.token {
+				t.Fatalf("backend token is %d, want %d", token, c.token)
+			}
+
+			want := SamplerSample(chain, ctx, -1)
+			if want == best {
+				t.Fatalf("the backend did not ban token %d", best)
+			}
+			if got := s.Sample(ctx, -1); got != want {
+				t.Errorf("got %d, want %d", got, want)
+			}
+		})
+	}
+
+	t.Run("removed", func(t *testing.T) {
+		decode(t)
+		if got := s.Sample(ctx, -1); got != best {
+			t.Errorf("got %d, want %d", got, best)
+		}
+	})
+}
