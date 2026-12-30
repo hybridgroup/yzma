@@ -55,19 +55,29 @@ func TestGetEmbeddingsNextN(t *testing.T) {
 		t.Fatal("Tokenize returned no tokens")
 	}
 
-	batch := llama.BatchInit(int32(len(tokens)), 0, 1)
-	defer llama.BatchFree(batch)
+	batch, err := llama.BatchExtInit(ctx)
+	if err != nil {
+		t.Fatalf("BatchExtInit failed: %v", err)
+	}
+	defer llama.BatchExtFree(batch)
 
 	for i, token := range tokens {
-		if err := batch.Add(token, llama.Pos(i), []llama.SeqId{0}, true); err != nil {
-			t.Fatalf("batch.Add failed: %v", err)
+		idx, err := llama.BatchExtAddToken(batch, 0, token)
+		if err != nil {
+			t.Fatalf("BatchExtAddToken failed: %v", err)
+		}
+		if err := llama.BatchExtSetPos(batch, idx, llama.Pos(i)); err != nil {
+			t.Fatalf("BatchExtSetPos failed: %v", err)
+		}
+		if err := llama.BatchExtSetOutputLogits(batch, idx, true); err != nil {
+			t.Fatalf("BatchExtSetOutputLogits failed: %v", err)
 		}
 	}
 
 	SetEmbeddingsNextN(ctx, true, false)
 
-	if _, err := llama.Decode(ctx, batch); err != nil {
-		t.Fatalf("Decode failed: %v", err)
+	if ret, err := llama.Process(ctx, llama.ProcessTypeDecode, batch); err != nil || ret != 0 {
+		t.Fatalf("Process returned %d: %v", ret, err)
 	}
 
 	nEmbd := int(llama.ModelNEmbdNextN(model))
