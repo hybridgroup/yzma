@@ -1,7 +1,6 @@
 package llama
 
 import (
-	"errors"
 	"testing"
 )
 
@@ -24,9 +23,8 @@ func TestDraftGenerateGuards(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			batch := Batch{}
 			drafted, finalPast, err := DraftGenerate(
-				tt.ctx, &batch, Vocab(1), tt.sampler,
+				tt.ctx, nil, Vocab(1), tt.sampler,
 				Token(1), nPast, []SeqId{0}, tt.nDraft,
 				true, outTokens, outDists,
 			)
@@ -43,26 +41,6 @@ func TestDraftGenerateGuards(t *testing.T) {
 			}
 		})
 	}
-
-	// A batch that owns no writable arrays can never produce a draft, so it is
-	// reported rather than passed off as a model that generated nothing.
-	t.Run("unwritable_batch", func(t *testing.T) {
-		batch := Batch{}
-		drafted, finalPast, err := DraftGenerate(
-			Context(1), &batch, Vocab(1), Sampler(1),
-			Token(1), nPast, []SeqId{0}, 2,
-			true, outTokens, outDists,
-		)
-		if !errors.Is(err, ErrBatchNotWritable) {
-			t.Fatalf("err = %v, want ErrBatchNotWritable", err)
-		}
-		if drafted != 0 {
-			t.Fatalf("drafted = %d, want 0", drafted)
-		}
-		if finalPast != nPast {
-			t.Fatalf("finalPast = %d, want %d", finalPast, nPast)
-		}
-	})
 
 	if outTokens[0] != 111 || outTokens[1] != 222 {
 		t.Fatal("outTokens was unexpectedly modified")
@@ -98,9 +76,6 @@ func TestDraftGenerateGreedy(t *testing.T) {
 	prefix := tokens[:len(tokens)-1]
 	Decode(ctx, BatchGetOne(prefix))
 
-	batch := BatchInit(1, 0, 1)
-	defer BatchFree(batch)
-
 	lastToken := tokens[len(tokens)-1]
 	nPast := Pos(len(prefix))
 	sampler := SamplerInitGreedy()
@@ -113,7 +88,7 @@ func TestDraftGenerateGreedy(t *testing.T) {
 	outTokens := make([]Token, nDraft)
 
 	drafted, finalPast, err := DraftGenerate(
-		ctx, &batch, vocab, sampler,
+		ctx, nil, vocab, sampler,
 		lastToken, nPast, []SeqId{0}, nDraft,
 		true, outTokens, nil,
 	)
@@ -164,9 +139,6 @@ func TestDraftGenerateNonGreedy(t *testing.T) {
 	prefix := tokens[:len(tokens)-1]
 	Decode(ctx, BatchGetOne(prefix))
 
-	batch := BatchInit(1, 0, 1)
-	defer BatchFree(batch)
-
 	lastToken := tokens[len(tokens)-1]
 	nPast := Pos(len(prefix))
 
@@ -186,7 +158,7 @@ func TestDraftGenerateNonGreedy(t *testing.T) {
 	}
 
 	drafted, finalPast, err := DraftGenerate(
-		ctx, &batch, vocab, chain,
+		ctx, nil, vocab, chain,
 		lastToken, nPast, []SeqId{0}, nDraft,
 		false, outTokens, outDists,
 	)
@@ -241,9 +213,6 @@ func TestDraftGenerateNonGreedyGrammar(t *testing.T) {
 	prefix := tokens[:len(tokens)-1]
 	Decode(ctx, BatchGetOne(prefix))
 
-	batch := BatchInit(1, 0, 1)
-	defer BatchFree(batch)
-
 	chain := SamplerChainInit(SamplerChainDefaultParams())
 	if chain == 0 {
 		t.Fatal("SamplerChainInit failed")
@@ -257,7 +226,7 @@ func TestDraftGenerateNonGreedyGrammar(t *testing.T) {
 	outTokens := make([]Token, nDraft)
 	outDists := make([][]DraftCandidate, nDraft)
 	drafted, _, err := DraftGenerate(
-		ctx, &batch, vocab, chain,
+		ctx, nil, vocab, chain,
 		tokens[len(tokens)-1], Pos(len(prefix)), []SeqId{0}, nDraft,
 		false, outTokens, outDists,
 	)
@@ -266,5 +235,16 @@ func TestDraftGenerateNonGreedyGrammar(t *testing.T) {
 	}
 	if drafted != 1 {
 		t.Fatalf("drafted = %d, want 1", drafted)
+	}
+
+	for _, seqIDs := range [][]SeqId{nil, {-1}, {0, 9999}} {
+		drafted, _, err := DraftGenerate(
+			ctx, nil, vocab, chain,
+			tokens[0], Pos(len(tokens)), seqIDs, nDraft,
+			true, outTokens, nil,
+		)
+		if err == nil || drafted != 0 {
+			t.Errorf("DraftGenerate with sequence IDs %v = %d, %v, want an error", seqIDs, drafted, err)
+		}
 	}
 }

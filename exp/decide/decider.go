@@ -527,7 +527,10 @@ func (d *Decider) decode(parts ...part) ([][][]float64, error) {
 		total += len(p.ids)
 	}
 
-	bt := newBatch(total)
+	bt, err := d.b.newBatch(total)
+	if err != nil {
+		return nil, err
+	}
 	defer bt.free()
 
 	idx := make([][]int32, len(parts))

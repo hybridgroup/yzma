@@ -63,9 +63,26 @@ func run() error {
 	tokens := llama.Tokenize(vocab, *prompt, true, true)
 
 	// create batch and decode
-	batch := llama.BatchGetOne(tokens)
+	batch, err := llama.BatchExtInit(lctx)
+	if err != nil {
+		return fmt.Errorf("unable to create batch: %w", err)
+	}
+	defer llama.BatchExtFree(batch)
 
-	ret, err := llama.Decode(lctx, batch)
+	for i, token := range tokens {
+		idx, err := llama.BatchExtAddToken(batch, 0, token)
+		if err != nil {
+			return fmt.Errorf("unable to add token: %w", err)
+		}
+		if err := llama.BatchExtSetPos(batch, idx, llama.Pos(i)); err != nil {
+			return fmt.Errorf("unable to set position: %w", err)
+		}
+		if err := llama.BatchExtSetOutputEmbd(batch, idx, true); err != nil {
+			return fmt.Errorf("unable to set output: %w", err)
+		}
+	}
+
+	ret, err := llama.Process(lctx, llama.ProcessTypeDecode, batch)
 	if err != nil {
 		return fmt.Errorf("decode failed: %w", err)
 	}

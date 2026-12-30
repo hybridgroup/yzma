@@ -111,27 +111,41 @@ func (b *backend) memSeqCp(src, dst seqID) {
 }
 
 type batch struct {
-	llama.Batch
+	ext llama.BatchExt
+	n   int32
 }
 
-func newBatch(n int) *batch {
-	return &batch{llama.BatchInit(int32(n), 0, 1)}
+// newBatch returns an empty batch. It holds as many tokens as the context batch size, so n is not used.
+func (b *backend) newBatch(n int) (*batch, error) {
+	ext, err := llama.BatchExtInit(b.ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &batch{ext: ext}, nil
 }
 
 func (bt *batch) add(tok token, pos int, seq seqID, logits bool) error {
-	return bt.Add(tok, llama.Pos(pos), []llama.SeqId{seq}, logits)
+	idx, err := llama.BatchExtAddToken(bt.ext, seq, tok)
+	if err != nil {
+		return err
+	}
+	bt.n++
+	if err := llama.BatchExtSetPos(bt.ext, idx, llama.Pos(pos)); err != nil {
+		return err
+	}
+	return llama.BatchExtSetOutputLogits(bt.ext, idx, logits)
 }
 
 func (bt *batch) len() int32 {
-	return bt.NTokens
+	return bt.n
 }
 
 func (bt *batch) free() {
-	llama.BatchFree(bt.Batch)
+	llama.BatchExtFree(bt.ext)
 }
 
 func (b *backend) decode(bt *batch) error {
-	ret, err := llama.Decode(b.ctx, bt.Batch)
+	ret, err := llama.Process(b.ctx, llama.ProcessTypeDecode, bt.ext)
 	if err != nil {
 		return err
 	}

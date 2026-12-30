@@ -124,8 +124,8 @@ type batch struct {
 	llama.Batch
 }
 
-func newBatch(n int) *batch {
-	return &batch{llama.BatchInit(int32(n), 0, 1)}
+func (b *backend) newBatch(n int) (*batch, error) {
+	return &batch{llama.BatchInit(int32(n), 0, 1)}, nil
 }
 
 func (bt *batch) add(tok token, pos int, seq seqID, logits bool) error {

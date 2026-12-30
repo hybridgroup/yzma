@@ -197,8 +197,17 @@ Do not include tool calls in your final answer.`, toolsJSON)
 func generate(ctx llama.Context, vocab llama.Vocab, sampler llama.Sampler, tokens []llama.Token) string {
 	var response strings.Builder
 
-	batch := llama.BatchGetOne(tokens)
-	llama.Decode(ctx, batch)
+	batch, err := llama.BatchExtInit(ctx)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to create batch: %v\n", err)
+		return ""
+	}
+	defer llama.BatchExtFree(batch)
+
+	if err := decode(ctx, batch, tokens); err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to decode: %v\n", err)
+		return ""
+	}
 
 	for i := 0; i < *predictSize; i++ {
 		token := llama.SamplerSample(sampler, ctx, -1)
@@ -211,9 +220,49 @@ func generate(ctx llama.Context, vocab llama.Vocab, sampler llama.Sampler, token
 		n := llama.TokenToPiece(vocab, token, buf, 0, true)
 		response.Write(buf[:n])
 
-		batch = llama.BatchGetOne([]llama.Token{token})
-		llama.Decode(ctx, batch)
+		if err := decode(ctx, batch, []llama.Token{token}); err != nil {
+			fmt.Fprintf(os.Stderr, "Failed to decode: %v\n", err)
+			break
+		}
 	}
 
 	return strings.TrimSpace(response.String())
+}
+
+// decode runs tokens after what the memory already holds, and asks for the logits of the last one.
+func decode(ctx llama.Context, batch llama.BatchExt, tokens []llama.Token) error {
+	mem, err := llama.GetMemory(ctx)
+	if err != nil {
+		return err
+	}
+	last, err := llama.MemorySeqPosMax(mem, 0)
+	if err != nil {
+		return err
+	}
+
+	if err := llama.BatchExtClear(batch); err != nil {
+		return err
+	}
+	for i, token := range tokens {
+		idx, err := llama.BatchExtAddToken(batch, 0, token)
+		if err != nil {
+			return err
+		}
+		if err := llama.BatchExtSetPos(batch, idx, last+1+llama.Pos(i)); err != nil {
+			return err
+		}
+		if err := llama.BatchExtSetOutputLogits(batch, idx, i == len(tokens)-1); err != nil {
+			return err
+		}
+	}
+
+	ret, err := llama.Process(ctx, llama.ProcessTypeDecode, batch)
+	if err != nil {
+		return err
+	}
+	if ret != 0 {
+		return fmt.Errorf("llama.cpp returned %d", ret)
+	}
+
+	return nil
 }

@@ -111,6 +111,9 @@ func main() {
 	var n llama.Pos
 	mtmd.HelperEvalChunks(mtmdCtx, lctx, output, 0, 0, int32(ctxParams.NBatch), true, &n)
 
+	batch, _ := llama.BatchExtInit(lctx)
+	defer llama.BatchExtFree(batch)
+
 	fmt.Println()
 
 	for i := 0; i < llama.MaxToken; i++ {
@@ -126,10 +129,12 @@ func main() {
 
 		fmt.Print(string(buf[:l]))
 
-		batch := llama.BatchGetOne([]llama.Token{token})
-		batch.Pos = &n
+		llama.BatchExtClear(batch)
+		idx, _ := llama.BatchExtAddToken(batch, 0, token)
+		llama.BatchExtSetPos(batch, idx, n)
+		llama.BatchExtSetOutputLogits(batch, idx, true)
 
-		llama.Decode(lctx, batch)
+		llama.Process(lctx, llama.ProcessTypeDecode, batch)
 		n++
 	}
 }
