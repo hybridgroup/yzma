@@ -62,6 +62,12 @@ func benchmarkMultimodalInference(b *testing.B, mctx Context, ctx llama.Context,
 	sampler := llama.NewSampler(model, llama.DefaultSamplers, sp)
 	defer llama.SamplerFree(sampler)
 
+	batch, err := llama.BatchExtInit(ctx)
+	if err != nil {
+		b.Fatalf("BatchExtInit failed: %v", err)
+	}
+	defer llama.BatchExtFree(batch)
+
 	for i := 0; i < int(nBatch); i++ {
 		token := llama.SamplerSample(sampler, ctx, -1)
 
@@ -76,10 +82,17 @@ func benchmarkMultimodalInference(b *testing.B, mctx Context, ctx llama.Context,
 		buf := make([]byte, 128)
 		llama.TokenToPiece(vocab, token, buf, 0, true)
 
-		batch := llama.BatchGetOne([]llama.Token{token})
-		batch.Pos = &n
+		llama.BatchExtClear(batch)
+		idx, err := llama.BatchExtAddToken(batch, 0, token)
+		if err != nil {
+			b.Fatalf("BatchExtAddToken failed: %v", err)
+		}
+		llama.BatchExtSetPos(batch, idx, n)
+		llama.BatchExtSetOutputLogits(batch, idx, true)
 
-		llama.Decode(ctx, batch)
+		if ret, err := llama.Process(ctx, llama.ProcessTypeDecode, batch); err != nil || ret != 0 {
+			b.Fatalf("Process returned %d: %v", ret, err)
+		}
 		n++
 	}
 
