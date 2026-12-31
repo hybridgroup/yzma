@@ -302,16 +302,23 @@ func generate(prompt string, maxTokens int32) (string, int32, error) {
 	}
 
 	markers := message.StopMarkers(vocab, format)
-	batch := llamawasm.BatchGetOne(tokens)
+	batch, err := llamawasm.BatchExtInit(ctx)
+	if err != nil {
+		return "", 0, err
+	}
+	defer llamawasm.BatchExtFree(batch)
+
 	buf := make([]byte, 64)
 
 	var text strings.Builder
 	var count int32
+	var pos llamawasm.Pos
 
-	for pos := int32(0); pos < maxTokens; pos += batch.NTokens {
-		if _, err := llamawasm.Decode(ctx, batch); err != nil {
+	for count < maxTokens {
+		if err := process(batch, tokens, pos); err != nil {
 			return text.String(), count, err
 		}
+		pos += llamawasm.Pos(len(tokens))
 
 		token := llamawasm.SamplerSample(sampler, ctx, -1)
 		if llamawasm.VocabIsEOG(vocab, token) {
@@ -332,10 +339,32 @@ func generate(prompt string, maxTokens int32) (string, int32, error) {
 			return cut, count, nil
 		}
 
-		batch = llamawasm.BatchGetOne([]llamawasm.Token{token})
+		tokens = []llamawasm.Token{token}
 	}
 
 	return text.String(), count, nil
+}
+
+// process runs tokens from position pos and asks for the logits of the last one.
+func process(batch llamawasm.BatchExt, tokens []llamawasm.Token, pos llamawasm.Pos) error {
+	if err := llamawasm.BatchExtClear(batch); err != nil {
+		return err
+	}
+	for i, token := range tokens {
+		idx, err := llamawasm.BatchExtAddToken(batch, 0, token)
+		if err != nil {
+			return err
+		}
+		if err := llamawasm.BatchExtSetPos(batch, idx, pos+llamawasm.Pos(i)); err != nil {
+			return err
+		}
+		if err := llamawasm.BatchExtSetOutputLogits(batch, idx, i == len(tokens)-1); err != nil {
+			return err
+		}
+	}
+
+	_, err := llamawasm.Process(ctx, llamawasm.ProcessTypeDecode, batch)
+	return err
 }
 
 // trim cuts the text at the first marker in it.

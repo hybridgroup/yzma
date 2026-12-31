@@ -239,8 +239,17 @@ func run(prompt string, width, height int32, rgba []byte, maxTokens int32) {
 	sampler = llamawasm.SamplerChainInit(llamawasm.SamplerChainDefaultParams())
 	llamawasm.SamplerChainAdd(sampler, llamawasm.SamplerInitGreedy())
 
+	batch, err := llamawasm.BatchExtInit(ctx)
+	if err != nil {
+		post("error", err.Error())
+		return
+	}
+	defer llamawasm.BatchExtFree(batch)
+
 	buf := make([]byte, 64)
 
+	// The positions continue from the chunks.
+	pos := llamawasm.Pos(nPast)
 	var count int32
 	for count < maxTokens {
 		token := llamawasm.SamplerSample(sampler, ctx, -1)
@@ -253,11 +262,11 @@ func run(prompt string, width, height int32, rgba []byte, maxTokens int32) {
 		}
 		count++
 
-		// The positions continue from the chunks, which the module knows.
-		if _, err := llamawasm.Decode(ctx, llamawasm.BatchGetOne([]llamawasm.Token{token})); err != nil {
+		if err := process(batch, []llamawasm.Token{token}, pos); err != nil {
 			post("error", err.Error())
 			return
 		}
+		pos++
 	}
 
 	elapsed := time.Since(start).Seconds()
@@ -267,6 +276,28 @@ func run(prompt string, width, height int32, rgba []byte, maxTokens int32) {
 		return
 	}
 	post("done", fmt.Sprintf("%d tokens, and %.1fs for the image", count, encode))
+}
+
+// process runs tokens from position pos and asks for the logits of the last one.
+func process(batch llamawasm.BatchExt, tokens []llamawasm.Token, pos llamawasm.Pos) error {
+	if err := llamawasm.BatchExtClear(batch); err != nil {
+		return err
+	}
+	for i, token := range tokens {
+		idx, err := llamawasm.BatchExtAddToken(batch, 0, token)
+		if err != nil {
+			return err
+		}
+		if err := llamawasm.BatchExtSetPos(batch, idx, pos+llamawasm.Pos(i)); err != nil {
+			return err
+		}
+		if err := llamawasm.BatchExtSetOutputLogits(batch, idx, i == len(tokens)-1); err != nil {
+			return err
+		}
+	}
+
+	_, err := llamawasm.Process(ctx, llamawasm.ProcessTypeDecode, batch)
+	return err
 }
 
 // buildPrompt puts the model's image marker and the question into the chat

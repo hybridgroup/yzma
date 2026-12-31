@@ -39,7 +39,7 @@ WebAssembly module, built by Emscripten with a small C shim, and the Go code
 calls that module through JavaScript. The shim is in the `wasm` directory of the
 [llama-cpp-builder](https://github.com/hybridgroup/llama-cpp-builder) repo.
 
-The generation loop stays in Go. It does one `Decode` and one `SamplerSample`
+The generation loop stays in Go. It does one `Process` and one `SamplerSample`
 per token, like the `examples/hello` program.
 
 ## Files
@@ -214,7 +214,7 @@ bitmap, err := llamawasm.MtmdBitmapInit(width, height, rgb)
 chunks, err := llamawasm.MtmdInputChunksInit()
 llamawasm.MtmdTokenize(mctx, chunks, prompt, true, true, []llamawasm.MtmdBitmap{bitmap})
 nPast, err := llamawasm.MtmdHelperEvalChunks(mctx, ctx, chunks, 0, 0, nBatch, true)
-// then the usual loop of SamplerSample and Decode, as for text
+// then the usual loop of SamplerSample and Process, as for text
 ```
 
 The prompt must hold one marker per image. `MtmdMarker` returns the model's
@@ -223,14 +223,14 @@ format.
 
 This needs two downloads, the model and its projector (the mmproj file).
 
-Images only. Audio needs the page to decode and resample the samples, and video
+The example takes images only. Audio needs the page to decode and resample the samples, and video
 needs ffmpeg in a subprocess, which a browser does not have.
 
 ## Why a worker
 
 Each call into llama.cpp is synchronous and one token takes milliseconds. A call
 from the main thread would freeze the page. The worker also lets the page show
-each token right away, because one `Decode` handles one batch.
+each token right away, because one `Process` handles one batch.
 
 ## WebGPU
 
@@ -532,9 +532,6 @@ markers. The host build reads the token directly.
   on a desktop.
 - An operation larger than `maxStorageBufferBindingSize` falls back to the CPU.
 - A JavaScript ArrayBuffer holds at most 2 GB, so a larger model must be split.
-- `pkg/llamawasm` has the calls for text generation, embeddings, and images, and
-  it can save context state in memory. It does not support audio, video, LoRA
-  adapters, file based state, or quantization.
-- The shim has no end of turn token and no grammar sampler. So
-  `message.StopMarkers` is an approximation, and a grammar cannot force a tool
-  call as it can on a host.
+- `pkg/llamawasm` has the calls for text generation, embeddings, images, and
+  audio input, and it can save context state in memory. It does not support audio
+  output, video, LoRA adapters, file based state, or quantization.

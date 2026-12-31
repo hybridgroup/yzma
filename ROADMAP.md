@@ -329,10 +329,12 @@ Note that these functions are considered by `llama.cpp` to be experimental, and 
 | --- | :-: | :-: |
 | `mtmd_audio_stream_is_seq_start` | yes | no |
 | `mtmd_batch_add_chunk` | yes | yes |
+| `mtmd_batch_clear` | yes | no |
 | `mtmd_batch_encode` | yes | yes |
 | `mtmd_batch_free` | yes | yes |
 | `mtmd_batch_get_output_embd` | yes | yes |
 | `mtmd_batch_init` | yes | yes |
+| `mtmd_batch_transfer_output` | yes | no |
 | `mtmd_bitmap_free` | yes | yes |
 | `mtmd_bitmap_get_data` | yes | yes |
 | `mtmd_bitmap_get_id` | yes | yes |
@@ -374,6 +376,7 @@ Note that these functions are considered by `llama.cpp` to be experimental, and 
 | `mtmd_helper_audio_stream_get_logit_bias` | yes | no |
 | `mtmd_helper_bitmap_init_from_buf` | yes | partial |
 | `mtmd_helper_bitmap_init_from_file` | yes | no |
+| `mtmd_helper_decode_batch_chunk` | yes | no |
 | `mtmd_helper_decode_image_chunk` | yes | no |
 | `mtmd_helper_eval_chunk_single` | yes | no |
 | `mtmd_helper_eval_chunks` | yes | yes |
@@ -474,7 +477,7 @@ The WebAssembly column of each table above shows the state of the wrapper.
 | no | The shim does not export it. |
 
 247 functions reach WebAssembly, 239 complete and 8 partial, all of them among
-the 338 that have a host wrapper. That is enough for text generation,
+the 344 that have a host wrapper. That is enough for text generation,
 embeddings, images, audio input, the parts of a multimodal prompt, chat
 templates, tool calling with a grammar, every host sampler, batches with more
 than one sequence, extended batches with decision heads, context shifting when
@@ -517,11 +520,7 @@ In order of value.
 1. **Audio output.** The `mtmd_helper_gen_audio_*` calls, the voice calls, and
    the audio stream calls.
 
-`llama_sampler_apply` is not planned. It takes a `llama_token_data_array`, and no
-struct can cross the module boundary. A browser program can read the logits with
-`llama_get_logits_ith` and sample them in Go.
-
-Audio, video, LoRA adapters, file based state calls, quantization, and the calls
+Video, LoRA adapters, file based state calls, quantization, and the calls
 that print the performance counters are not planned for WebAssembly. The
 in-memory state calls do the same job, and a page can store the bytes in
 IndexedDB or OPFS.
