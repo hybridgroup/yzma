@@ -152,6 +152,20 @@ Sure! Let's go to the zoo and feed the llama. What kind of llama are you interes
 
 [See the code here](./examples/chat/main.go).
 
+### Faster Sampling with Top-K
+
+If top-k is the first sampler in your chain, use `TopKSampler` in place of `SamplerSample`. It picks the same tokens in less time, since it skips most of the vocabulary before the chain runs.
+
+```go
+sampler := llama.NewTopKSampler(chain, vocab)
+
+token := sampler.Sample(ctx, -1)
+```
+
+Create it after you add all of the samplers to the chain, and use one for each sequence. It works with k from 1 to 128. When it cannot skip any of the vocabulary, it does the same as `SamplerSample`.
+
+The [chat example](./examples/chat/main.go) uses it.
+
 ### WebAssembly Example
 
 `yzma` also runs in a browser, with text or with images. `llama.cpp` runs as its own WebAssembly module, and a Go program compiled by [TinyGo](https://tinygo.org) drives it through the [`pkg/llamawasm`](./pkg/llamawasm) package. The model never leaves the user's machine, and no server does any of the work.

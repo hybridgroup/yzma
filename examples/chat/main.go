@@ -14,7 +14,7 @@ var (
 	vocab   llama.Vocab
 	model   llama.Model
 	lctx    llama.Context
-	sampler llama.Sampler
+	sampler *llama.TopKSampler
 
 	messages []llama.ChatMessage
 )
@@ -100,7 +100,11 @@ func main() {
 	sp.MinP = float32(*minP)
 
 	samplers := []llama.SamplerType{llama.SamplerTypeTopK, llama.SamplerTypeTopP, llama.SamplerTypeMinP, llama.SamplerTypeTemperature}
-	sampler = llama.NewSampler(model, samplers, sp)
+	chain := llama.NewSampler(model, samplers, sp)
+	defer llama.SamplerFree(chain)
+
+	// Top-k is first in the chain, so this is faster than SamplerSample.
+	sampler = llama.NewTopKSampler(chain, vocab)
 
 	if *template == "" {
 		*template = llama.ModelChatTemplate(model, "")
@@ -210,7 +214,7 @@ func chat(text string, first bool) string {
 			fmt.Println("unable to decode, the context may be full:", err.Error())
 			os.Exit(1)
 		}
-		token := llama.SamplerSample(sampler, lctx, -1)
+		token := sampler.Sample(lctx, -1)
 
 		if llama.VocabIsEOG(vocab, token) {
 			fmt.Println()
