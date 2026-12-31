@@ -60,7 +60,7 @@ func TestGetVideoConfig(t *testing.T) {
 	defer Free(ctx)
 
 	config := GetVideoConfig(ctx, 640, 480, -1, -1)
-	if config.Tmpl < VideoTemplateDefault || config.Tmpl > VideoTemplateQwen3VL || config.FPS < 0 || config.NFrames < 0 {
+	if config.Tmpl < VideoTemplateDefault || config.Tmpl > VideoTemplateMuseGlimmer || config.FPS < 0 || config.NFrames < 0 {
 		t.Fatalf("GetVideoConfig returned %+v", config)
 	}
 	t.Logf("GetVideoConfig returned %+v", config)
