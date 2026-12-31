@@ -108,6 +108,10 @@ func TestInstallDoesNotTakeThePreviousReleaseForAnUnavailableAsset(t *testing.T)
 	serveSources(t, "b13548", []string{windowsROCm}, nil)
 	asked := notFoundGets(t)
 
+	originalDefault := DefaultVersion
+	DefaultVersion = ""
+	defer func() { DefaultVersion = originalDefault }()
+
 	target := linuxROCmTarget
 	target.Version = ""
 	err := Install(context.Background(), target, t.TempDir(), nil, nil)

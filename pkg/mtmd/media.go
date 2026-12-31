@@ -20,6 +20,8 @@ const (
 	VideoTemplateLFM3Omni
 	// VideoTemplateQwen3VL puts the time before every group of 2 frames, with no markers around the video.
 	VideoTemplateQwen3VL
+	// VideoTemplateMuseGlimmer puts the time before every pair of frames, with markers around the video.
+	VideoTemplateMuseGlimmer
 )
 
 // VideoConfig mirrors the C struct mtmd_video_config. It is the recommended video input for a model.
