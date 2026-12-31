@@ -193,7 +193,7 @@ There are three builds of `llama.cpp`, and the JavaScript glue picks the best on
 
 So a browser without WebGPU still works, on the CPU. The GPU helps most with images. Running one through the model's projector takes a second or two on the GPU, compared with half a minute or more on the CPU.
 
-In a browser you use the smaller API in [`pkg/llamawasm`](./pkg/llamawasm), with the calls needed for text generation, embeddings, and images. The call names and order match [`pkg/llama`](./pkg/llama) and [`pkg/mtmd`](./pkg/mtmd), so porting a program only takes a change of import.
+In a browser you use the smaller API in [`pkg/llamawasm`](./pkg/llamawasm), with the calls needed for text generation, embeddings, and images. The call names and order match [`pkg/llama`](./pkg/llama) and [`pkg/mtmd`](./pkg/mtmd), so porting a program takes a change of import and a few small edits. For example, the memory calls such as `MemoryClear` take the context, so there is no `GetMemory`.
 
 [See the code here](./examples/wasm/chat/main.go), or [the image example](./examples/wasm/vlm/main.go).
 

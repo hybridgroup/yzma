@@ -8,7 +8,9 @@
 // module, built by Emscripten, and this package calls it through JavaScript.
 //
 // Call names and order match the [llama] package for the part of the API that
-// this package covers. So a program can switch packages by changing the import.
+// this package covers. So a program can switch packages with a change of import
+// and a few small edits. The memory calls take the context here, and the mtmd
+// calls have an Mtmd prefix.
 //
 //	llamawasm.Load("")
 //	llamawasm.LogSet(llamawasm.LogSilent())
@@ -19,10 +21,9 @@
 //	vocab := llamawasm.ModelGetVocab(model)
 //
 //	tokens := llamawasm.Tokenize(vocab, prompt, true, false)
-//	batch := llamawasm.BatchGetOne(tokens)
+//	batch, err := llamawasm.BatchExtInit(ctx)
 //
-//	sampler := llamawasm.SamplerChainInit(llamawasm.SamplerChainDefaultParams())
-//	llamawasm.SamplerChainAdd(sampler, llamawasm.SamplerInitGreedy())
+//	sampler := llamawasm.NewSampler(model, llamawasm.DefaultSamplers, llamawasm.DefaultSamplerParams())
 //
 // # What the page must do first
 //
@@ -36,7 +37,7 @@
 // Each call into llama.cpp is synchronous and one token takes milliseconds.
 // A call from the main thread blocks the page. Put this code and the llama.cpp
 // module in a Web Worker, and send results to the page with postMessage. One
-// [Decode] runs one batch, so the worker can send each token right away.
+// [Process] runs one batch, so the worker can send each token right away.
 //
 // # One call at a time
 //
@@ -103,7 +104,4 @@
 // The package has the calls that text generation, embeddings, images, and
 // audio input need, and it saves context state in memory. It does not have
 // audio output, video, LoRA adapters, state in a file, or quantization.
-//
-// The shim has no end of turn token and no grammar sampler. So the message
-// package StopMarkers approximates, and a grammar cannot force a tool call.
 package llamawasm
